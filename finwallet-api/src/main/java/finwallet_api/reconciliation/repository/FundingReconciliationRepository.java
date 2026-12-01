@@ -75,6 +75,40 @@ public class FundingReconciliationRepository {
                 "Funding entry " + row.getLong("id") + " disagrees with operation " + row.getLong("operation_id")));
     }
 
+    public List<ReconciliationDiscrepancy> findRefundDiscrepancies() {
+        return jdbc.query("""
+                WITH totals AS (
+                    SELECT original_funding_id, sum(amount) AS consumed
+                    FROM funding_operations
+                    WHERE original_funding_id IS NOT NULL AND status IN ('PENDING', 'COMPLETED')
+                    GROUP BY original_funding_id
+                )
+                SELECT r.reference, r.wallet_id
+                FROM funding_operations r
+                JOIN funding_operations o ON o.id = r.original_funding_id
+                LEFT JOIN totals t ON t.original_funding_id = o.id
+                LEFT JOIN funding_provider_events e ON e.provider_id = r.provider_id
+                    AND e.event_id = r.provider_event_reference
+                WHERE o.status <> 'COMPLETED' OR o.original_funding_id IS NOT NULL
+                    OR o.wallet_id <> r.wallet_id OR o.operation_type = r.operation_type
+                    OR o.currency <> r.currency OR o.provider_id <> r.provider_id
+                    OR o.merchant_account <> r.merchant_account OR t.consumed > o.amount
+                    OR (r.provider_event_reference IS NOT NULL AND (
+                        e.disposition IS DISTINCT FROM 'APPLIED'
+                        OR e.original_provider_reference IS DISTINCT FROM o.provider_reference
+                        OR e.operation_reference IS DISTINCT FROM r.reference
+                        OR e.transaction_reference IS DISTINCT FROM r.provider_reference
+                        OR e.merchant_account IS DISTINCT FROM r.merchant_account
+                        OR e.amount IS DISTINCT FROM r.amount OR e.currency IS DISTINCT FROM r.currency
+                        OR e.direction IS DISTINCT FROM r.operation_type
+                        OR e.outcome IS DISTINCT FROM CASE WHEN r.status = 'COMPLETED'
+                            THEN 'SUCCESS' ELSE 'DEFINITIVE_FAILURE' END))
+                ORDER BY r.id
+                """, (row, index) -> new ReconciliationDiscrepancy(Type.REFUND_MISMATCH,
+                row.getLong("wallet_id"), null, null, "Refund " + row.getString("reference")
+                        + " disagrees with its original payment, cap, or provider receipt"));
+    }
+
     public List<ReconciliationDiscrepancy> findSettlementDiscrepancies() {
         return jdbc.query("""
                 WITH position AS (

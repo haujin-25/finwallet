@@ -1,7 +1,13 @@
 import { FlaskConical } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function SimulatedNotice({ children, className }: { children?: React.ReactNode | undefined; className?: string  | undefined}) {
+export function SimulatedNotice({
+  children,
+  className,
+}: {
+  children?: React.ReactNode | undefined;
+  className?: string | undefined;
+}) {
   return (
     <div
       className={cn(
@@ -14,8 +20,8 @@ export function SimulatedNotice({ children, className }: { children?: React.Reac
       <p className="leading-relaxed">
         {children ?? (
           <>
-            <span className="font-semibold">Simulation only.</span> No real money moves and no bank or card is
-            connected. All transactions here are test data.
+            <span className="font-semibold">Simulation only.</span> No real money moves and no bank
+            or card is connected. All transactions here are test data.
           </>
         )}
       </p>

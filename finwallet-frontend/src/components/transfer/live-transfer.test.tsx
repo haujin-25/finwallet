@@ -10,7 +10,7 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
-const user = { id: "1", email: "sender@example.com" };
+const user = { id: "1", sessionVersion: "test-session", email: "sender@example.com" };
 const confirmed: SpringTransferResult = {
   outcome: "confirmed",
   receipt: {
@@ -73,7 +73,7 @@ describe("Live transfer workflow", () => {
       }),
     );
     const queryClient = new QueryClient();
-    const historyKey = ["transactions", "transfers", "1", 0, 10];
+    const historyKey = ["transactions", "activity", "1", user.sessionVersion, 0, 10];
     queryClient.setQueryData(historyKey, { items: [] });
     renderTransfer(queryClient);
     const confirm = await reviewTransfer();
@@ -89,7 +89,7 @@ describe("Live transfer workflow", () => {
     finish(confirmed);
     expect(await screen.findByText("TRF-123")).toBeInTheDocument();
     await waitFor(() =>
-      expect(queryClient.getQueryData(["wallet", "me", "1"])).toMatchObject({
+      expect(queryClient.getQueryData(["wallet", "me", "1", user.sessionVersion])).toMatchObject({
         availableBalance: 950,
       }),
     );

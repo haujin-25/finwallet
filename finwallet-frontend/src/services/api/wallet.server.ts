@@ -1,25 +1,33 @@
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import type { CurrentWallet } from "@/types";
-import { getSessionToken } from "./auth-session.server";
+import { authenticatedSession } from "./auth-session.server";
+import { withSession } from "./session-store.server";
 import { spring, type Result } from "./spring-client.server";
 
-const sen = z.number().int().safe().nonnegative();
-const walletResponse: z.ZodType<CurrentWallet> = z.object({
-  walletId: z.number().int().safe().positive(),
-  currency: z.literal("MYR"),
-  balance: sen,
-  status: z.enum(["ACTIVE", "FROZEN", "SUSPENDED", "CLOSED"]),
-  reservedBalance: sen,
-  availableBalance: sen,
-});
+import { walletSen } from "./monetary-contract";
+const walletResponse: z.ZodType<CurrentWallet> = z
+  .object({
+    walletId: z.number().int().safe().positive(),
+    currency: z.literal("MYR"),
+    balance: walletSen,
+    status: z.enum(["ACTIVE", "FROZEN", "SUSPENDED", "CLOSED"]),
+    reservedBalance: walletSen,
+    availableBalance: walletSen,
+  })
+  .refine(
+    ({ balance, reservedBalance, availableBalance }) =>
+      BigInt(balance) === BigInt(reservedBalance) + BigInt(availableBalance),
+  );
 
-export async function readMyWallet(): Promise<Result<CurrentWallet>> {
+export async function readMyWallet(version: string): Promise<Result<CurrentWallet>> {
   setResponseHeader("Cache-Control", "no-store");
-  const token = getSessionToken();
-  if (!token) return { ok: false, status: 401, message: "Sign in to view your wallet." };
+  const session = authenticatedSession(version);
+  if (!session) return { ok: false, status: 401, message: "Sign in to view your wallet." };
 
-  const result = await spring("/wallets/me", walletResponse, undefined, token);
+  const result = await withSession(session, true, ({ accessToken }) =>
+    spring("/wallets/me", walletResponse, undefined, accessToken),
+  );
   if (result.ok) return result;
 
   const messages: Record<number, string> = {

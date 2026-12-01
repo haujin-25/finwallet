@@ -2,7 +2,13 @@ import { Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type { TransactionStatus, TransactionType } from "@/types";
 import { TRANSACTION_STATUS_LABEL, TRANSACTION_TYPE_LABEL } from "@/utils/labels";
 
@@ -66,7 +72,9 @@ export function TransactionFilters({
 
       <Select
         value={value.status ?? "all"}
-        onValueChange={(v) => onChange({ status: v === "all" ? undefined : (v as TransactionStatus) })}
+        onValueChange={(v) =>
+          onChange({ status: v === "all" ? undefined : (v as TransactionStatus) })
+        }
       >
         <SelectTrigger className="h-11 rounded-lg bg-card" aria-label="Filter by status">
           <SelectValue placeholder="All statuses" />
@@ -104,7 +112,13 @@ export function TransactionFilters({
         disabled={!hasFilters}
         onClick={() => {
           setQuery("");
-          onChange({ q: undefined, type: undefined, status: undefined, from: undefined, to: undefined });
+          onChange({
+            q: undefined,
+            type: undefined,
+            status: undefined,
+            from: undefined,
+            to: undefined,
+          });
         }}
       >
         <X /> Clear

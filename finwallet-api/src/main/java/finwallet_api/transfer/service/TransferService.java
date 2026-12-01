@@ -1,5 +1,6 @@
 package finwallet_api.transfer.service;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.IdempotencyConflictException;
 import finwallet_api.common.exception.InactiveWalletException;
@@ -38,6 +39,7 @@ public class TransferService {
     private final UserRepository userRepository;
     private final TransferPolicy policy;
     private final TransferPostingTime postingTime;
+    private final AuditService audit;
 
     public TransferService(
             TransferRepository transferRepository,
@@ -45,7 +47,8 @@ public class TransferService {
             WalletRepository walletRepository,
             UserRepository userRepository,
             TransferPolicy policy,
-            TransferPostingTime postingTime
+            TransferPostingTime postingTime,
+            AuditService audit
     ) {
         this.transferRepository = transferRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
@@ -53,6 +56,7 @@ public class TransferService {
         this.userRepository = userRepository;
         this.policy = policy;
         this.postingTime = postingTime;
+        this.audit = audit;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -91,9 +95,11 @@ public class TransferService {
             throw new SelfTransferException("Cannot transfer money to your own wallet");
         }
 
-        return post(wallets, new Transfer(generateReference(), senderWalletId, recipientWalletId,
+        TransferResponse response = post(wallets, new Transfer(generateReference(), senderWalletId, recipientWalletId,
                 request.amount(), wallets.sender().getCurrency(), request.description(), request.idempotencyKey(),
                 postingTime.now()));
+        audit.transferSucceeded(senderUserId, response.transferReference());
+        return response;
     }
 
     /**

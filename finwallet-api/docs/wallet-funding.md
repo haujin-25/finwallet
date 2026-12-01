@@ -2,14 +2,14 @@
 
 ## Customer API
 
-All amounts are positive JSON integers in MYR sen. Requests accept `amount`, `idempotencyKey`, and an optional `description`. MYR is fixed by the server. The JWT principal supplies the wallet owner. Customer input cannot supply a wallet, currency, provider reference, or payment outcome.
+Amounts are positive whole MYR sen. Send safe integers as JSON numbers and larger amounts as exact decimal strings. [Monetary contract](monetary-contract.md) Requests accept `amount`, `idempotencyKey`, and an optional `description`. MYR is fixed by the server. The JWT principal supplies the wallet owner. Customer input cannot supply a wallet, currency, provider reference, or payment outcome.
 
 | Endpoint | Behavior |
 | --- | --- |
 | `POST /api/deposits` | Returns a pending request with HTTP 201. The wallet receives no funds until trusted settlement. |
 | `POST /api/withdrawals` | Reserves the amount and returns a pending request with HTTP 201. Insufficient available funds return 422. |
 | `GET /api/funding/{reference}` | Returns the current status for the caller's operation. Unknown and other users' references return 404. |
-| `GET /api/wallets/me/activity?page=0&size=20` | Returns paginated transfers, reversals, deposits, and withdrawals. Each item includes its status and intended direction. A pending or failed item does not indicate a posted balance movement. |
+| `GET /api/wallets/me/activity?page=0&size=20` | Returns paginated transfers, reversals, deposits, withdrawals, and refunds. Each item includes its status and intended direction. A pending or failed item does not indicate a posted balance movement. |
 
 The activity endpoint is separate from `GET /api/transfers/me`. It orders newest first and uses deterministic tie-breakers. It exposes no settlement account or provider references. The existing wallet response keeps `balance` as the posted total and adds `reservedBalance` and `availableBalance`.
 
@@ -17,16 +17,39 @@ The activity endpoint is separate from `GET /api/transfers/me`. It orders newest
 
 A request starts at PENDING. A trusted success advances it to COMPLETED. A trusted failure advances it to FAILED. Both terminal states are final. TIMEOUT leaves the current state and any hold intact.
 
-Only trusted in-process code calls `FundingSettlementService.checkStatus(reference, scenario)`. The customer controller never calls it. The opt-in local development trigger below is the only HTTP caller. There is no provider callback or background completion job. The deterministic adapter returns a status for the persisted provider transaction reference. It has no external effects and does not issue a payout on a retry. Trusted code can simulate a later status check after a timeout with the same reference.
+Customer endpoints create instructions and read their status. In Compose, a background dispatch job sends the instruction to the external simulator, which returns a signed webhook. FinWallet verifies the evidence against the persisted instruction before settlement. The guarded native development trigger uses the in-process simulator instead. [External gateway simulator](external-gateway-simulator.md)
 
 Customer requests use one key per wallet and operation type. Each user has one wallet. Identical retries return the existing operation with its current status, including after a lost HTTP response. A changed amount or description returns 409. The provider transaction reference is stable and unique. Terminal event references are also unique. Replaying the same terminal event returns the existing operation. Contradictory terminal results are rejected.
 
-Funding requests and settlements lock the customer wallet before reading current operation state. This serializes reservations and competing confirmations alongside transfer and reversal spending. Settlement uses a fresh READ COMMITTED transaction. Holds are separate from journal entries. Available balance equals posted total minus reserved balance. Pending withdrawals add a hold, successful payouts remove that hold and debit the posted total once, and failed payouts release the hold without journal entries. Terminal settlement can complete for a wallet that became inactive after the request, since it resolves an existing funding event. The wallet currency must still match.
+Funding requests and settlements lock the customer wallet before reading current operation state. This serializes reservations and competing confirmations alongside transfer and reversal spending. Settlement uses a fresh READ COMMITTED transaction. Holds are separate from journal entries. Available balance equals posted total minus reserved balance. Pending withdrawals add a hold, successful payouts remove that hold and debit the posted total once, and failed payouts release the hold without journal entries. Terminal withdrawal settlement can complete for a wallet frozen after a dispatch claim. A frozen wallet prevents new withdrawal dispatch claims. The wallet currency must still match.
+
+## Fund a Compose test wallet
+
+Start the local Compose stack with `GATEWAY_SCENARIO=SUCCESS`. From `finwallet-api/`, export the public certificate once and run the funding script with a registered test account.
+
+```sh
+mkdir -p target
+docker compose cp backend:/trust/backend.pem target/compose-backend.pem
+./scripts/dev-fund-wallet.sh testuser@example.test 100
+```
+
+Python 3 is required. The script defaults to `https://127.0.0.1:8443` and prompts for the account password with input hidden. It submits a customer deposit in integer sen, polls for the signed simulator result, then prints the posted and available balances. Compose keeps the native development settlement route disabled.
+
+Use `FINWALLET_DEV_API_URL` for a different loopback port and `FINWALLET_DEV_CA_CERT` for a different location of the exported public certificate. Re-export it if Compose regenerates the certificate. The script verifies the certificate and hostname and connects directly to `127.0.0.1` without proxies or redirects.
+
+If a run is interrupted or the simulator is still pending when polling stops, resume with the printed key and the same backend, email, and amount.
+
+```sh
+./scripts/dev-fund-wallet.sh testuser@example.test 100 --retry '<printed-key>'
+```
+
+A run without `--retry` requests a new deposit.
 
 ## Local development settlement
 
 Use an isolated local PostgreSQL database with test accounts. The trigger exists only when
-`finwallet.dev.funding.enabled=true` and every explicitly active Spring profile is
+`FINWALLET_DEPLOYMENT_MODE=local`, the listener is explicitly bound to loopback,
+`finwallet.dev.funding.enabled=true`, and every explicitly active Spring profile is
 `local` or `test`. A profile such as `production` disables the trigger even if
 `local` is also active and the flag is set. The development token must be at least
 32 characters. A missing or invalid token, or a non-loopback connection, receives
@@ -36,7 +59,7 @@ From the backend directory, with your usual local `JWT_SECRET` and database conf
 
 ```sh
 export FINWALLET_DEV_FUNDING_TOKEN="$(openssl rand -hex 32)"
-SPRING_PROFILES_ACTIVE=local FINWALLET_DEV_FUNDING_ENABLED=true \
+SPRING_PROFILES_ACTIVE=local FINWALLET_DEPLOYMENT_MODE=local FINWALLET_DEV_FUNDING_ENABLED=true \
   SERVER_ADDRESS=127.0.0.1 SERVER_FORWARD_HEADERS_STRATEGY=none ./mvnw spring-boot:run
 ```
 
@@ -62,8 +85,7 @@ and amount:
 ```
 
 Keep the original test database in place when resuming. A command without
-`--retry` starts a separate deposit. The script connects directly to
-`http://127.0.0.1:<port>` and refuses redirects.
+`--retry` starts a separate deposit. Use an explicit `http://127.0.0.1:<port>` URL to select the native workflow.
 
 ### Manual API calls
 
@@ -106,3 +128,7 @@ FinWallet's signed balance convention treats CREDIT as an increase and DEBIT as 
 Customer wallets still start at zero. Their posted balance now includes both transfer and completed funding journal entries. Reconciliation compares reserved balances with pending withdrawal amounts, checks the funding journal shape and ownership, and compares posted settlement movements with the independent totals from completed operations. These queries use the same REPEATABLE READ snapshot as transfer and reversal checks. They report discrepancies without changing records. The application journal is append-only. Database credentials with direct write permissions can still alter history, so operational controls and independent reconciliation remain necessary.
 
 A real integration would replace scenario selection with authenticated provider notifications or authenticated status queries, verify transaction reference, amount and currency, and persist dispatch and provider idempotency state before initiating payouts. It would also need a real external settlement statement, authenticated payout destinations, and operational controls for unresolved events and liquidity. This simulator performs no external transfers.
+
+[Withdrawal lifecycle, expiry, and operational review](withdrawal-lifecycle.md)
+
+[Provider verification and durable evidence](payment-provider-readiness.md)

@@ -12,21 +12,9 @@ import type {
   User,
 } from "@/types";
 import { ApiError } from "../api/api-error";
-import {
-  DEFAULT_PREFERENCES,
-  getDb,
-  saveDb,
-  walletNumberFor,
-  type MockDb,
-} from "./mock-db";
+import { DEFAULT_PREFERENCES, getDb, saveDb, walletNumberFor, type MockDb } from "./mock-db";
 import { requireUser, toPublicUser } from "./mock-ledger";
-import {
-  delay,
-  generateId,
-  mockError,
-  mockPasswordDigest,
-  randomCode,
-} from "./mock-utils";
+import { delay, generateId, mockError, mockPasswordDigest, randomCode } from "./mock-utils";
 
 function issueTokens(db: MockDb, userId: string): AuthTokens {
   const tokens: AuthTokens = {
@@ -92,16 +80,8 @@ export const mockAuth = {
     const db = getDb();
     const email = req.email.trim().toLowerCase();
     const user = db.users.find((u) => u.email.toLowerCase() === email);
-    if (
-      !user ||
-      !user.passwordDigest ||
-      user.passwordDigest !== mockPasswordDigest(req.password)
-    ) {
-      throw new ApiError(
-        401,
-        "Incorrect email or password",
-        "INVALID_CREDENTIALS",
-      );
+    if (!user || !user.passwordDigest || user.passwordDigest !== mockPasswordDigest(req.password)) {
+      throw new ApiError(401, "Incorrect email or password", "INVALID_CREDENTIALS");
     }
     const tokens = issueTokens(db, user.id);
     saveDb(db);
@@ -111,9 +91,7 @@ export const mockAuth = {
   async refresh(req: RefreshTokenRequest): Promise<AuthTokens> {
     await delay(100, 200);
     const db = getDb();
-    const session = db.sessions.find(
-      (s) => s.refreshToken === req.refreshToken,
-    );
+    const session = db.sessions.find((s) => s.refreshToken === req.refreshToken);
     if (!session) throw mockError.unauthorized();
     db.sessions = db.sessions.filter((s) => s !== session);
     const tokens = issueTokens(db, session.userId);
@@ -124,9 +102,7 @@ export const mockAuth = {
   async logout(req: LogoutRequest): Promise<void> {
     await delay(100, 250);
     const db = getDb();
-    db.sessions = db.sessions.filter(
-      (s) => s.refreshToken !== req.refreshToken,
-    );
+    db.sessions = db.sessions.filter((s) => s.refreshToken !== req.refreshToken);
     saveDb(db);
   },
 
@@ -135,14 +111,11 @@ export const mockAuth = {
     return toPublicUser(requireUser(getDb()));
   },
 
-  async forgotPassword(
-    _req: ForgotPasswordRequest,
-  ): Promise<{ message: string }> {
+  async forgotPassword(_req: ForgotPasswordRequest): Promise<{ message: string }> {
     await delay();
     // Same response whether or not the account exists, as a real backend should.
     return {
-      message:
-        "If an account exists for this email, a reset link is on its way.",
+      message: "If an account exists for this email, a reset link is on its way.",
     };
   },
 
@@ -167,10 +140,7 @@ export const mockAuth = {
     const db = getDb();
     const user = requireUser(db);
     if (user.passwordDigest !== mockPasswordDigest(req.currentPassword)) {
-      throw mockError.unprocessable(
-        "Your current password is incorrect",
-        "INVALID_PASSWORD",
-      );
+      throw mockError.unprocessable("Your current password is incorrect", "INVALID_PASSWORD");
     }
     user.passwordDigest = mockPasswordDigest(req.newPassword);
     saveDb(db);
@@ -181,9 +151,7 @@ export const mockAuth = {
     return { ...requireUser(getDb()).preferences };
   },
 
-  async updatePreferences(
-    req: NotificationPreferences,
-  ): Promise<NotificationPreferences> {
+  async updatePreferences(req: NotificationPreferences): Promise<NotificationPreferences> {
     await delay(200, 400);
     const db = getDb();
     const user = requireUser(db);

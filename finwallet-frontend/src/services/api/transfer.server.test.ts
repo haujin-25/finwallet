@@ -2,11 +2,14 @@ import { getCookie, setResponseHeader } from "@tanstack/react-start/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendTransfer } from "./transfer.server";
 
+import { openSession } from "./session-store.server";
+
 vi.mock("@tanstack/react-start/server", () => ({
   getCookie: vi.fn(),
   setResponseHeader: vi.fn(),
 }));
 
+let sessionVersion: string;
 const fetchSpring = vi.fn<typeof fetch>();
 const accountEmail = "sender@example.com";
 const token = `header.${btoa(JSON.stringify({ sub: accountEmail }))}.signature`;
@@ -28,9 +31,18 @@ const receipt = {
 };
 
 beforeEach(() => {
-  vi.stubEnv("FINWALLET_API_BASE_URL", "http://spring.test/api");
+  vi.stubEnv("FINWALLET_API_BASE_URL", "https://spring.test/api");
   vi.stubGlobal("fetch", fetchSpring);
-  vi.mocked(getCookie).mockReturnValue(token);
+  const session = openSession({
+    accessToken: token,
+    accessExpiry: Date.now() + 60_000,
+    refreshToken: "A".repeat(43),
+    refreshExpiry: Date.now() + 600_000,
+    userId: 1,
+    email: accountEmail,
+  })!;
+  sessionVersion = session.version;
+  vi.mocked(getCookie).mockReturnValue(session.handle);
 });
 
 afterEach(() => {
@@ -47,6 +59,7 @@ describe("Spring transfer submission", () => {
     expect(
       await sendTransfer({
         accountEmail,
+        sessionVersion,
         senderUserId: 999,
         request: { ...request, senderWalletId: 999, accessToken: "override" },
       }),
@@ -54,7 +67,7 @@ describe("Spring transfer submission", () => {
     expect(getCookie).toHaveBeenCalledWith("finwallet_session");
     expect(setResponseHeader).toHaveBeenCalledWith("Cache-Control", "no-store");
     expect(fetchSpring).toHaveBeenCalledWith(
-      "http://spring.test/api/transfers",
+      "https://spring.test/api/transfers",
       expect.objectContaining({
         method: "POST",
         headers: {
@@ -68,7 +81,9 @@ describe("Spring transfer submission", () => {
   });
 
   it("blocks a stale browser tab whose account no longer matches the session", async () => {
-    expect(await sendTransfer({ accountEmail: "other@example.com", request })).toMatchObject({
+    expect(
+      await sendTransfer({ sessionVersion, accountEmail: "other@example.com", request }),
+    ).toMatchObject({
       outcome: "rejected",
       status: 401,
     });
@@ -76,7 +91,9 @@ describe("Spring transfer submission", () => {
   });
 
   it("rejects a zero amount before sending", async () => {
-    expect(await sendTransfer({ accountEmail, request: { ...request, amount: 0 } })).toMatchObject({
+    expect(
+      await sendTransfer({ sessionVersion, accountEmail, request: { ...request, amount: 0 } }),
+    ).toMatchObject({
       outcome: "rejected",
       status: 400,
     });
@@ -94,16 +111,28 @@ describe("Spring transfer submission", () => {
     [422, "Insufficient funds in sender wallet", "Insufficient available balance"],
   ])("maps Spring's %i rejection", async (status, body, expected) => {
     fetchSpring.mockResolvedValueOnce(new Response(body, { status }));
-    const result = await sendTransfer({ accountEmail, request });
+    const result = await sendTransfer({ sessionVersion, accountEmail, request });
     expect(result).toMatchObject({ outcome: "rejected", status });
     expect(JSON.stringify(result)).toContain(expected);
+  });
+
+  it("does not renew or replay a mutation after Spring rejects its bearer", async () => {
+    fetchSpring.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect(await sendTransfer({ sessionVersion, accountEmail, request })).toMatchObject({
+      outcome: "rejected",
+      status: 401,
+    });
+    expect(fetchSpring).toHaveBeenCalledExactlyOnceWith(
+      "https://spring.test/api/transfers",
+      expect.objectContaining({ method: "POST", body: JSON.stringify(request) }),
+    );
   });
 
   it("keeps a mismatched idempotency key unresolved", async () => {
     fetchSpring.mockResolvedValueOnce(
       new Response("Idempotency key already used for a different transfer", { status: 409 }),
     );
-    expect(await sendTransfer({ accountEmail, request })).toMatchObject({
+    expect(await sendTransfer({ sessionVersion, accountEmail, request })).toMatchObject({
       outcome: "unknown",
       status: 409,
       message: expect.stringContaining("linked to different details"),
@@ -117,7 +146,7 @@ describe("Spring transfer submission", () => {
     );
     fetchSpring.mockResolvedValueOnce(Response.json({ ...receipt, amount: 1 }, { status: 201 }));
     for (const status of [0, 500, 502]) {
-      expect(await sendTransfer({ accountEmail, request })).toMatchObject({
+      expect(await sendTransfer({ sessionVersion, accountEmail, request })).toMatchObject({
         outcome: "unknown",
         status,
       });

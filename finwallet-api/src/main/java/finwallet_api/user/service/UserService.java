@@ -36,8 +36,8 @@ public class UserService {
         this.walletService = walletService;
     }
 
-    public UserResponse findUserByEmail(String email) {
-        User user = userRepository.findByEmail(email)
+    public UserResponse findOwnProfile(long userId, String email) {
+        User user = userRepository.findById(userId).filter(profile -> profile.getEmail().equals(email))
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         return toResponse(user);

@@ -12,7 +12,9 @@ export function useUpdateProfile() {
 }
 
 export function useChangePassword() {
-  return useMutation({ mutationFn: (req: ChangePasswordRequest) => userService.changePassword(req) });
+  return useMutation({
+    mutationFn: (req: ChangePasswordRequest) => userService.changePassword(req),
+  });
 }
 
 export function useUpdateNotificationPreferences() {

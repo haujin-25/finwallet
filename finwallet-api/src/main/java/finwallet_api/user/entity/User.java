@@ -34,6 +34,13 @@ public class User {
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
 
+    @Column(name = "credential_version", nullable = false, insertable = false, updatable = false)
+    private long credentialVersion;
+
+    public long getCredentialVersion() {
+        return credentialVersion;
+    }
+
     // Getters and setters
 
     public Long getId() {

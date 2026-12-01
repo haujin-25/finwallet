@@ -1,4 +1,4 @@
-import type { CurrencyCode, IsoDateString, MinorUnits } from "./api";
+import type { CurrencyCode, IsoDateString, LiveMinorUnits, MinorUnits } from "./api";
 
 export type WalletStatus = "ACTIVE" | "FROZEN" | "SUSPENDED" | "CLOSED";
 
@@ -6,10 +6,10 @@ export type WalletStatus = "ACTIVE" | "FROZEN" | "SUSPENDED" | "CLOSED";
 export interface CurrentWallet {
   walletId: number;
   currency: CurrencyCode;
-  balance: MinorUnits;
+  balance: LiveMinorUnits;
   status: WalletStatus;
-  reservedBalance: MinorUnits;
-  availableBalance: MinorUnits;
+  reservedBalance: LiveMinorUnits;
+  availableBalance: LiveMinorUnits;
 }
 
 /** Demo wallet with fields used by the simulated money flows. */

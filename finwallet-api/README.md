@@ -4,7 +4,7 @@ FinWallet is a fintech backend engineering portfolio project. It models a MYR wa
 
 ## What works
 
-- Registration creates one zero-balance wallet in the same database transaction. Login issues a signed JWT.
+- Registration creates one zero-balance wallet in the same database transaction. Login issues a signed access JWT and a refresh cookie. Refresh rotates the credential and logout revokes its session.
 - Authenticated users can read their wallet, transfer integer sen, and view transfer history or broader wallet activity.
 - Deposits and withdrawals create pending simulated funding operations. Trusted settlement posts the accounting entries. An opt-in local route and script support developer testing.
 - Administrators can inspect wallets, freeze or unfreeze them, read audit history, and run read-only reconciliation.
@@ -13,6 +13,10 @@ FinWallet is a fintech backend engineering portfolio project. It models a MYR wa
 ## Stack and design
 
 Java 21, Spring Boot 4.1.2, Spring MVC, Bean Validation, Spring Security, BCrypt, JJWT 0.12.6, Spring Data JPA/Hibernate, PostgreSQL, Flyway, and the Maven Wrapper. Controllers map HTTP requests to DTOs, services enforce business rules and transaction boundaries, and repositories persist or query data. PostgreSQL constraints and row locks complement application-level validation and idempotency.
+
+## Docker Compose quick start
+
+Run the backend, HTTP gateway simulator, two PostgreSQL instances and Redis together with Docker Compose. The [Compose guide](docs/docker-compose.md) covers secret generation, database roles, TLS, startup, the deposit and refund smoke test, and explicit resets.
 
 ## Quick start
 
@@ -23,7 +27,38 @@ From `finwallet-api/`, install Java 21 and PostgreSQL, provision the local datab
 curl -i http://localhost:8080/api/wallets/me
 ```
 
-An unauthenticated `401` from that protected route confirms that HTTP and Spring Security are responding. The setup guide walks through an authenticated check and a complete Alice-to-Bob transfer.
+An unauthenticated `401` from that protected route confirms that HTTP and Spring Security are responding. For local cookie testing over HTTP, enable the loopback-only cookie option and follow the [session API walkthrough](docs/03-api-reference.md#refresh-and-logout-walkthrough). The setup guide walks through an authenticated check and a complete Alice-to-Bob transfer.
+
+## Local Redis
+
+Start a loopback Redis instance using Homebrew or Docker Compose.
+
+```sh
+# macOS
+brew install redis
+redis-server --bind 127.0.0.1 --save "" --appendonly no
+
+# Docker
+docker compose -f compose.redis.yml up -d redis
+```
+
+The backend defaults to Redis at `127.0.0.1:6379`. Set `REDIS_HOST` and `REDIS_PORT` for a different instance. For the real Redis integration tests, point `FINWALLET_TEST_REDIS_PORT` at a dedicated, unauthenticated loopback Redis instance because one test briefly pauses its commands. Run `FINWALLET_TEST_REDIS_PORT=6379 ./mvnw test` with the PostgreSQL test database configured. The standard suite uses the bounded fallback when Redis is unavailable. [Redis macOS guide](https://redis.io/docs/latest/install/install-redis/install-redis-on-mac-os/) · [Redis Docker guide](https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/docker/)
+
+[Rate-limit configuration](docs/02-configuration.md#redis-and-authentication-limits) · [HTTP 429 example](docs/03-api-reference.md#authentication-rate-limits)
+
+## Local password recovery
+
+Start the optional Mailpit catcher with `docker compose -f compose.mailpit.yml up -d mailpit`. Spring defaults to SMTP at `127.0.0.1:1025`. Open the inbox at `http://127.0.0.1:8025`. Keep both ports on loopback. Use an active test account and follow the API walkthrough to request and redeem a link. The backend implements recovery endpoints. The frontend needs a reset page at the configured origin to use the email link directly. [Recovery walkthrough](docs/03-api-reference.md#password-recovery) · [SMTP configuration](docs/02-configuration.md#password-recovery-and-smtp) · [Mailpit Docker guide](https://mailpit.axllent.org/docs/install/docker/)
+
+Production deployments should use separate migration and runtime database logins. [PostgreSQL role cutover](docs/database-runtime-roles.md)
+
+## External payment gateway simulator
+
+Feature 15 adds an optional second HTTP process with its own PostgreSQL database and signed webhook outbox. [Startup, configuration, and example flows](docs/external-gateway-simulator.md)
+
+## Refunds and payout returns
+
+Completed HTTP-simulator payments support linked, full or partial refunds through the existing funding ledger. [Eligibility, API, and recovery](docs/refunds.md)
 
 ## Handbook
 
@@ -42,4 +77,4 @@ An unauthenticated `401` from that protected route confirms that HTTP and Spring
 
 ## Project status
 
-The backend is a local learning system. Funding uses a deterministic simulator. Real payment-provider integration, external reconciliation, token refresh, and public reversal workflows are future work. The frontend lives in a separate repository. The API reference covers backend capabilities, including operations with no corresponding frontend page.
+The backend is a local learning system. Funding uses a deterministic simulator. Real payment-provider integration, external reconciliation, and public reversal workflows are future work. The frontend lives in a separate repository. The API reference covers backend capabilities, including operations with no corresponding frontend page.

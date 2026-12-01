@@ -1,5 +1,6 @@
 package finwallet_api.funding;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.GlobalExceptionHandler;
 import finwallet_api.common.security.UserPrincipal;
 import finwallet_api.funding.controller.FundingController;
@@ -42,7 +43,7 @@ class FundingControllerTest {
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of()));
         mvc = MockMvcBuilders.standaloneSetup(new FundingController(funding))
-                .setControllerAdvice(new GlobalExceptionHandler())
+                .setControllerAdvice(new GlobalExceptionHandler(mock(AuditService.class)))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .build();
     }
@@ -64,7 +65,7 @@ class FundingControllerTest {
         return Stream.of("", "{", "[]", "{}", "{\"amount\":1}", "{\"idempotencyKey\":\"key\"}",
                 payload("null", "key"), payload("0", "key"), payload("-1", "key"),
                 payload("1.0", "key"), payload("\"1\"", "key"), payload("true", "key"),
-                payload("9223372036854775808", "key"), payload("1", " "),
+                payload("9007199254740992", "key"), payload("\"9223372036854775808\"", "key"), payload("1", " "),
                 payload("1", "invalid/key"), payload("1", "x".repeat(256)),
                 payload("1", "key") + " {}",
                 payload("1", "key").replace("}", ",\"description\":1}"),
@@ -79,7 +80,7 @@ class FundingControllerTest {
         var request = new FundingRequest(500L, "payment:1", null);
         when(funding.request(12L, FundingType.WITHDRAWAL, request))
                 .thenReturn(new FundingResponse("WDR-example", FundingType.WITHDRAWAL, FundingStatus.PENDING,
-                        500, "MYR", null, OffsetDateTime.now(), null));
+                        500, "MYR", null, OffsetDateTime.now(), null, null, null));
 
         mvc.perform(post("/api/withdrawals").param("walletId", "64").param("userId", "65")
                         .contentType(MediaType.APPLICATION_JSON).content(payload("500", "payment:1")))

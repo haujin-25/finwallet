@@ -6,16 +6,34 @@ function PreviewCard() {
   return (
     <div className="relative w-full max-w-sm">
       <div className="rounded-3xl border border-ink-foreground/10 bg-ink-foreground/[0.06] p-6 backdrop-blur-sm">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Total balance</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+          Total balance
+        </p>
         <p className="mt-2 text-4xl font-extrabold tracking-tight tabular">
-          <span className="mr-1.5 text-lg text-ink-muted">RM</span>12,480<span className="text-2xl text-ink-muted">.50</span>
+          <span className="mr-1.5 text-lg text-ink-muted">RM</span>12,480
+          <span className="text-2xl text-ink-muted">.50</span>
         </p>
         <div className="mt-6 space-y-3">
           {[
-            { name: "Aisyah Rahman", note: "Trip refund", amount: "+RM 180.00", icon: ArrowDownLeft, credit: true },
-            { name: "Priya Nair", note: "Nasi lemak breakfast", amount: "−RM 64.50", icon: ArrowUpRight, credit: false },
+            {
+              name: "Aisyah Rahman",
+              note: "Trip refund",
+              amount: "+RM 180.00",
+              icon: ArrowDownLeft,
+              credit: true,
+            },
+            {
+              name: "Priya Nair",
+              note: "Nasi lemak breakfast",
+              amount: "−RM 64.50",
+              icon: ArrowUpRight,
+              credit: false,
+            },
           ].map((row) => (
-            <div key={row.name} className="flex items-center gap-3 rounded-2xl bg-ink-foreground/[0.06] px-3 py-2.5">
+            <div
+              key={row.name}
+              className="flex items-center gap-3 rounded-2xl bg-ink-foreground/[0.06] px-3 py-2.5"
+            >
               <span className="inline-flex size-8 items-center justify-center rounded-xl bg-ink-foreground/10">
                 <row.icon className="size-4" />
               </span>
@@ -23,7 +41,13 @@ function PreviewCard() {
                 <p className="text-sm font-semibold">{row.name}</p>
                 <p className="text-xs text-ink-muted">{row.note}</p>
               </div>
-              <p className={row.credit ? "text-sm font-bold text-success tabular" : "text-sm font-bold tabular"}>
+              <p
+                className={
+                  row.credit
+                    ? "text-sm font-bold text-success tabular"
+                    : "text-sm font-bold tabular"
+                }
+              >
                 {row.amount}
               </p>
             </div>
@@ -40,7 +64,15 @@ function PreviewCard() {
   );
 }
 
-export function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+export function AuthLayout({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  children: ReactNode;
+}) {
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
       <aside className="relative hidden overflow-hidden surface-ink lg:flex lg:flex-col lg:justify-between lg:p-12">
@@ -48,9 +80,12 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
         <Logo tone="ink" className="relative" />
         <div className="relative space-y-10">
           <div className="max-w-md space-y-4">
-            <h2 className="text-4xl font-extrabold leading-[1.1] tracking-tight">Your money, moved with clarity.</h2>
+            <h2 className="text-4xl font-extrabold leading-[1.1] tracking-tight">
+              Your money, moved with clarity.
+            </h2>
             <p className="text-base leading-relaxed text-ink-muted">
-              Send ringgit to anyone on FinWallet, top up in seconds and see every sen accounted for.
+              Send ringgit to anyone on FinWallet, top up in seconds and see every sen accounted
+              for.
             </p>
           </div>
           <PreviewCard />

@@ -27,7 +27,10 @@ export function walletTransactions(db: MockDb, walletId: string) {
 export function toWallet(db: MockDb, record: MockWalletRecord): Wallet {
   const txns = walletTransactions(db, record.id);
   const { balance, availableBalance } = computeBalances(txns);
-  const latest = txns.reduce((acc, tx) => (tx.createdAt > acc ? tx.createdAt : acc), record.createdAt);
+  const latest = txns.reduce(
+    (acc, tx) => (tx.createdAt > acc ? tx.createdAt : acc),
+    record.createdAt,
+  );
   return { ...record, balance, availableBalance, updatedAt: latest };
 }
 

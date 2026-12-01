@@ -1,4 +1,6 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { subscribeToSessionChanges } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { TopBar } from "@/components/layout/top-bar";
@@ -34,6 +36,15 @@ export const Route = createFileRoute("/_authenticated")({
 });
 
 function AppLayout() {
+  const router = useRouter();
+  useEffect(() => {
+    if (DEMO_MODE) return;
+    return subscribeToSessionChanges(() => {
+      router.options.context.queryClient.clear();
+      window.location.reload();
+    });
+  }, [router]);
+
   return (
     <SidebarProvider>
       <div className="flex min-h-screen w-full">

@@ -1,0 +1,206 @@
+x-postgres: &postgres
+  image: postgres:15-bookworm
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+    interval: 2s
+    timeout: 3s
+    retries: 40
+
+x-migrator: &migrator
+  build:
+    context: .
+    target: migrator
+
+x-backend-db: &backend-db
+  APP_DATABASE: finwallet
+  MIGRATION_USER: finwallet_migrator
+  MIGRATION_PASSWORD: ${BACKEND_MIGRATION_PASSWORD:?Set BACKEND_MIGRATION_PASSWORD}
+  RUNTIME_USER: finwallet_runtime
+
+x-gateway-db: &gateway-db
+  APP_DATABASE: gateway
+  MIGRATION_USER: gateway_migrator
+  MIGRATION_PASSWORD: ${GATEWAY_MIGRATION_PASSWORD:?Set GATEWAY_MIGRATION_PASSWORD}
+  RUNTIME_USER: gateway_runtime
+
+x-gateway-auth: &gateway-auth
+  GATEWAY_API_SECRET: ${GATEWAY_API_SECRET:?Set GATEWAY_API_SECRET}
+  GATEWAY_WEBHOOK_SECRET: ${GATEWAY_WEBHOOK_SECRET:?Set GATEWAY_WEBHOOK_SECRET}
+  GATEWAY_MERCHANT: ${GATEWAY_MERCHANT:-FINWALLET_DEMO}
+
+services:
+  backend-db:
+    <<: *postgres
+    environment:
+      <<: *backend-db
+      POSTGRES_PASSWORD: ${BACKEND_POSTGRES_PASSWORD:?Set BACKEND_POSTGRES_PASSWORD}
+      RUNTIME_PASSWORD: ${BACKEND_RUNTIME_PASSWORD:?Set BACKEND_RUNTIME_PASSWORD}
+    volumes:
+      - ./docker/init-database.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+      - backend-data:/var/lib/postgresql/data
+    networks: [backend-data]
+
+  gateway-db:
+    <<: *postgres
+    environment:
+      <<: *gateway-db
+      POSTGRES_PASSWORD: ${GATEWAY_POSTGRES_PASSWORD:?Set GATEWAY_POSTGRES_PASSWORD}
+      RUNTIME_PASSWORD: ${GATEWAY_RUNTIME_PASSWORD:?Set GATEWAY_RUNTIME_PASSWORD}
+    volumes:
+      - ./docker/init-database.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+      - gateway-data:/var/lib/postgresql/data
+    networks: [gateway-data]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks: [backend-data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  tls:
+    image: eclipse-temurin:21-jdk-jammy
+    entrypoint: ["/bin/sh", "/init-tls.sh"]
+    network_mode: none
+    environment:
+      BACKEND_TLS_PASSWORD: ${BACKEND_TLS_PASSWORD:?Set BACKEND_TLS_PASSWORD}
+      GATEWAY_TLS_PASSWORD: ${GATEWAY_TLS_PASSWORD:?Set GATEWAY_TLS_PASSWORD}
+    volumes:
+      - ./docker/init-tls.sh:/init-tls.sh:ro
+      - backend-key:/keys/backend
+      - gateway-key:/keys/gateway
+      - local-trust:/trust
+
+  backend-migrate:
+    <<: *migrator
+    command: [backend]
+    environment:
+      <<: *backend-db
+      MIGRATION_DB_URL: jdbc:postgresql://backend-db:5432/finwallet
+      PGHOST: backend-db
+      PGDATABASE: finwallet
+    networks: [backend-data]
+    depends_on:
+      backend-db:
+        condition: service_healthy
+
+  gateway-migrate:
+    <<: *migrator
+    command: [gateway]
+    environment:
+      <<: *gateway-db
+      MIGRATION_DB_URL: jdbc:postgresql://gateway-db:5432/gateway
+      PGHOST: gateway-db
+      PGDATABASE: gateway
+    networks: [gateway-data]
+    depends_on:
+      gateway-db:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    environment:
+      <<: *gateway-auth
+      GATEWAY_DB_URL: jdbc:postgresql://gateway-db:5432/gateway?connectTimeout=2&socketTimeout=5
+      GATEWAY_DB_USER: gateway_runtime
+      GATEWAY_DB_PASSWORD: ${GATEWAY_RUNTIME_PASSWORD:?Set GATEWAY_RUNTIME_PASSWORD}
+      GATEWAY_FLYWAY_ENABLED: "false"
+      GATEWAY_BIND_ADDRESS: 0.0.0.0
+      GATEWAY_TLS_KEYSTORE: /keys/server.p12
+      GATEWAY_TLS_PASSWORD: ${GATEWAY_TLS_PASSWORD:?Set GATEWAY_TLS_PASSWORD}
+      GATEWAY_WEBHOOK_URL: https://backend:8080/api/webhooks/gateway
+      GATEWAY_SCENARIO: ${GATEWAY_SCENARIO:-SUCCESS}
+      GATEWAY_DELAY: ${GATEWAY_DELAY:-PT5S}
+      GATEWAY_RETRY_BASE: ${GATEWAY_RETRY_BASE:-PT1S}
+      GATEWAY_MAX_ATTEMPTS: ${GATEWAY_MAX_ATTEMPTS:-8}
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/trust/local.p12 -Djavax.net.ssl.trustStorePassword=changeit
+    volumes:
+      - gateway-key:/keys:ro
+      - local-trust:/trust:ro
+    networks: [payments, gateway-data]
+    depends_on:
+      tls:
+        condition: service_completed_successfully
+      gateway-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "4", "--cacert", "/trust/gateway.pem", "https://localhost:8090/health/ready"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  backend:
+    build:
+      context: .
+      target: backend
+    environment:
+      <<: *gateway-auth
+      SPRING_DATASOURCE_URL: jdbc:postgresql://backend-db:5432/finwallet?connectTimeout=2&socketTimeout=10
+      SPRING_DATASOURCE_USERNAME: finwallet_runtime
+      SPRING_DATASOURCE_PASSWORD: ${BACKEND_RUNTIME_PASSWORD:?Set BACKEND_RUNTIME_PASSWORD}
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: 3000
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_PROFILES_ACTIVE: local
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8080
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_KEY_STORE: file:/keys/server.p12
+      SERVER_SSL_KEY_STORE_TYPE: PKCS12
+      SERVER_SSL_KEY_STORE_PASSWORD: ${BACKEND_TLS_PASSWORD:?Set BACKEND_TLS_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      FINWALLET_LOCAL_READINESS_ENABLED: "true"
+      FINWALLET_DEPLOYMENT_MODE: local
+      FINWALLET_DEV_FUNDING_ENABLED: "false"
+      FINWALLET_GATEWAY_ENABLED: "true"
+      FINWALLET_GATEWAY_BASE_URL: https://gateway:8090
+      REDIS_HOST: redis
+      REDIS_COMMAND_TIMEOUT: ${REDIS_COMMAND_TIMEOUT:-250ms}
+      REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-250ms}
+      FINWALLET_RESET_FRONTEND_ORIGIN: ${FINWALLET_RESET_FRONTEND_ORIGIN:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-host.docker.internal}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_STARTTLS_ENABLED: ${SMTP_STARTTLS_ENABLED:-false}
+      SMTP_STARTTLS_REQUIRED: ${SMTP_STARTTLS_REQUIRED:-false}
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/trust/local.p12 -Djavax.net.ssl.trustStorePassword=changeit
+    ports:
+      - "127.0.0.1:${FINWALLET_HOST_PORT:-8443}:8080"
+    volumes:
+      - backend-key:/keys:ro
+      - local-trust:/trust:ro
+    networks: [payments, backend-data]
+    depends_on:
+      backend-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "8", "--cacert", "/trust/backend.pem", "https://localhost:8080/health/ready"]
+      interval: 3s
+      timeout: 9s
+      retries: 25
+      start_period: 20s
+
+networks:
+  payments:
+  backend-data:
+    internal: true
+  gateway-data:
+    internal: true
+
+volumes:
+  backend-data:
+  gateway-data:
+  backend-key:
+  gateway-key:
+  local-trust:

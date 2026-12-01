@@ -1,6 +1,11 @@
-// Browser configuration. Live authentication uses FINWALLET_API_BASE_URL on the Start server.
+import { mockApiEnabled, validateApiUrl } from "./env-policy";
+
+// Only VITE_* settings belong in this browser module.
+const legacyUrl = import.meta.env.VITE_API_BASE_URL;
 export const env = {
   apiBaseUrl:
-    (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:3000/api/v1",
-  useMockApi: (import.meta.env.VITE_USE_MOCK_API as string | undefined) === "true",
+    legacyUrl !== undefined
+      ? validateApiUrl(legacyUrl, "VITE_API_BASE_URL", import.meta.env.PROD)
+      : undefined,
+  useMockApi: mockApiEnabled(import.meta.env.VITE_USE_MOCK_API, import.meta.env.PROD),
 } as const;

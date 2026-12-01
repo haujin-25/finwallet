@@ -11,7 +11,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
+import { reportBrowserFailure } from "../lib/diagnostics";
 import { Toaster } from "@/components/ui/sonner";
 
 function NotFoundComponent() {
@@ -37,16 +37,17 @@ function NotFoundComponent() {
 }
 
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
-  console.error(error);
   const router = useRouter();
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    reportBrowserFailure();
   }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">This page didn't load</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          This page didn't load
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           Something went wrong on our end. You can try refreshing or head back home.
         </p>
@@ -78,9 +79,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "FinWallet — Digital Wallet" },
-      { name: "description", content: "FinWallet is a modern digital wallet for sending and managing ringgit." },
+      {
+        name: "description",
+        content: "FinWallet is a modern digital wallet for sending and managing ringgit.",
+      },
       { property: "og:title", content: "FinWallet — Digital Wallet" },
-      { property: "og:description", content: "FinWallet is a modern digital wallet for sending and managing ringgit." },
+      {
+        property: "og:description",
+        content: "FinWallet is a modern digital wallet for sending and managing ringgit.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

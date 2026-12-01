@@ -1,0 +1,13 @@
+**
+!pom.xml
+!mvnw
+!.mvn/
+!.mvn/**
+!src/
+!src/main/
+!src/main/**
+!docker/
+!docker/migrate.sh
+!docker/grant-gateway-runtime.sql
+!scripts/
+!scripts/grant-runtime-privileges.sql

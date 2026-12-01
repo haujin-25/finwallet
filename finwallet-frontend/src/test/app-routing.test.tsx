@@ -41,7 +41,12 @@ describe("Protected routing", () => {
 
   it("redirects to sign-in when Spring rejects the session during wallet retrieval", async () => {
     vi.spyOn(authService, "getCurrentUser")
-      .mockResolvedValueOnce({ id: "1", email: "a@example.com", fullName: "User Alpha" })
+      .mockResolvedValueOnce({
+        id: "1",
+        email: "a@example.com",
+        fullName: "User Alpha",
+        sessionVersion: "test-session",
+      })
       .mockResolvedValue(null);
     vi.spyOn(walletService, "getMyWallet").mockRejectedValue(new ApiError(401, "Session ended"));
     const history = createMemoryHistory({ initialEntries: ["/overview?walletId=2"] });
@@ -50,9 +55,12 @@ describe("Protected routing", () => {
 
     await router.load();
 
-    expect(walletService.getMyWallet).toHaveBeenCalledExactlyOnceWith();
+    expect(walletService.getMyWallet).toHaveBeenCalledExactlyOnceWith(
+      "test-session",
+      expect.any(AbortSignal),
+    );
     expect(history.location.pathname).toBe("/login");
-    expect(queryClient.getQueryData(["wallet", "me", "1"])).toBeUndefined();
+    expect(queryClient.getQueryData(["wallet", "me", "1", "test-session"])).toBeUndefined();
   });
 
   it.each([404, 403, 0, 500])(
@@ -62,6 +70,7 @@ describe("Protected routing", () => {
         id: "1",
         email: "a@example.com",
         fullName: "User Alpha",
+        sessionVersion: "test-session",
       });
       const error = new ApiError(status, "Wallet unavailable");
       vi.spyOn(walletService, "getMyWallet").mockRejectedValue(error);
@@ -73,7 +82,7 @@ describe("Protected routing", () => {
 
       expect(history.location.pathname).toBe("/overview");
       expect(router.state.matches.at(-1)?.error).toBe(error);
-      expect(queryClient.getQueryData(["wallet", "me", "1"])).toBeUndefined();
+      expect(queryClient.getQueryData(["wallet", "me", "1", "test-session"])).toBeUndefined();
     },
   );
 });
@@ -88,24 +97,40 @@ describe("Transfer history routing", () => {
       id: "1",
       email: "a@example.com",
       fullName: "User Alpha",
+      sessionVersion: "test-session",
     });
-    const data = { items: [], page: 1, size: 10, totalElements: 11, totalPages: 2, hasNext: false };
-    const fetchHistory = vi.spyOn(transactionService, "getTransferHistory").mockResolvedValue(data);
-    const history = createMemoryHistory({ initialEntries: ["/transactions?page=2&userId=99"] });
+    const data = { items: [], page: 1, size: 10, hasNext: false };
+    const fetchHistory = vi.spyOn(transactionService, "getWalletActivity").mockResolvedValue(data);
+    const history = createMemoryHistory({
+      initialEntries: ["/transactions?page=2&type=REFUND&userId=99"],
+    });
     const queryClient = new QueryClient();
     const router = createRouter({ routeTree, history, context: { queryClient } });
 
     await router.load();
 
-    expect(fetchHistory).toHaveBeenCalledExactlyOnceWith(1, 10);
-    expect(queryClient.getQueryData(["transactions", "transfers", "1", 1, 10])).toEqual(data);
+    expect(fetchHistory).toHaveBeenCalledExactlyOnceWith(
+      1,
+      10,
+      "REFUND",
+      "test-session",
+      expect.any(AbortSignal),
+    );
+    expect(
+      queryClient.getQueryData(["transactions", "activity", "1", "test-session", 1, 10, "REFUND"]),
+    ).toEqual(data);
   });
 
   it("redirects to sign-in if Spring rejects a session during history retrieval", async () => {
     vi.spyOn(authService, "getCurrentUser")
-      .mockResolvedValueOnce({ id: "1", email: "a@example.com", fullName: "User Alpha" })
+      .mockResolvedValueOnce({
+        id: "1",
+        email: "a@example.com",
+        fullName: "User Alpha",
+        sessionVersion: "test-session",
+      })
       .mockResolvedValue(null);
-    vi.spyOn(transactionService, "getTransferHistory").mockRejectedValue(
+    vi.spyOn(transactionService, "getWalletActivity").mockRejectedValue(
       new ApiError(401, "Session ended"),
     );
     const history = createMemoryHistory({ initialEntries: ["/transactions?page=2"] });

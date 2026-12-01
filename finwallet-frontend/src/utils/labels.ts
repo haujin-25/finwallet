@@ -1,9 +1,24 @@
-import type { PaymentMethod, TransactionStatus, TransactionType, WalletStatus } from "@/types";
+import type {
+  PaymentMethod,
+  TransactionStatus,
+  TransactionType,
+  WalletActivityType,
+  WalletStatus,
+} from "@/types";
 
 export const TRANSACTION_TYPE_LABEL: Record<TransactionType, string> = {
   DEPOSIT: "Deposit",
   TRANSFER_IN: "Transfer in",
   TRANSFER_OUT: "Transfer out",
+};
+
+export const WALLET_ACTIVITY_LABEL: Record<WalletActivityType, string> = {
+  DEPOSIT: "Deposit",
+  WITHDRAWAL: "Withdrawal",
+  TRANSFER_IN: "Incoming transfer",
+  TRANSFER_OUT: "Outgoing transfer",
+  REVERSAL: "Reversal",
+  REFUND: "Refund",
 };
 
 export const TRANSACTION_STATUS_LABEL: Record<TransactionStatus, string> = {

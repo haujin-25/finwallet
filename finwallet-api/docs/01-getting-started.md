@@ -31,7 +31,7 @@ If the role already exists, reuse its credentials. Verify the connection with `p
 
 ## Configure and start Spring
 
-Use `cp -n .env.example .env` to create a template only when `.env` is absent. Edit your local `.env` to set the database password and a signing key generated with `openssl rand -hex 64`. For this walkthrough set `FINWALLET_DEV_FUNDING_ENABLED=true` and add a separate `FINWALLET_DEV_FUNDING_TOKEN` generated with `openssl rand -hex 32`. Keep `SPRING_PROFILES_ACTIVE=local` and the loopback settings from the template.
+Use `cp -n .env.example .env` to create a template only when `.env` is absent. Edit your local `.env` to set the database password and a signing key generated with `openssl rand -hex 64`. For this walkthrough set `FINWALLET_DEV_FUNDING_ENABLED=true` and add a separate `FINWALLET_DEV_FUNDING_TOKEN` generated with `openssl rand -hex 32`. Keep `SPRING_PROFILES_ACTIVE=local`, `FINWALLET_DEPLOYMENT_MODE=local`, and the loopback settings from the template.
 
 In terminal 1:
 

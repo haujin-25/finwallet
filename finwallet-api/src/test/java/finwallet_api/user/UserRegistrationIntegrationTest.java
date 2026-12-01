@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import finwallet_api.user.entity.User;
 import finwallet_api.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -36,11 +38,12 @@ class UserRegistrationIntegrationTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
-    @Test
-    void registersUserAndStoresPasswordHash() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/users/register", "/api/auth/register"})
+    void registersUserAndStoresPasswordHash(String path) throws Exception {
         String password = "SecurePassword123!";
 
-        MvcResult result = mockMvc.perform(post("/api/users/register")
+        MvcResult result = mockMvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

@@ -6,8 +6,8 @@ import { getCurrentWallet } from "./wallet-rpc";
 import { apiClient } from "./client";
 
 export const walletService = {
-  async getMyWallet(): Promise<CurrentWallet> {
-    const result = await getCurrentWallet();
+  async getMyWallet(sessionVersion: string, signal?: AbortSignal): Promise<CurrentWallet> {
+    const result = await getCurrentWallet({ data: sessionVersion, ...(signal && { signal }) });
     if (!result.ok) throw new ApiError(result.status, result.message);
     return result.data;
   },

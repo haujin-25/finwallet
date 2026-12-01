@@ -7,6 +7,7 @@ import finwallet_api.admin.dto.AdminAuditPage;
 import finwallet_api.admin.dto.AdminWalletResponse;
 import finwallet_api.admin.dto.WalletAdministrationRequest;
 import finwallet_api.admin.repository.AdminAuditRepository;
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.InactiveWalletException;
 import finwallet_api.common.exception.ResourceNotFoundException;
 import finwallet_api.common.security.UserPrincipal;
@@ -43,12 +44,14 @@ public class WalletAdministrationService {
     private final WalletRepository wallets;
     private final AdminAuditRepository audit;
     private final LedgerReconciliationService reconciliation;
+    private final AuditService events;
 
     public WalletAdministrationService(WalletRepository wallets, AdminAuditRepository audit,
-                                       LedgerReconciliationService reconciliation) {
+                                       LedgerReconciliationService reconciliation, AuditService events) {
         this.wallets = wallets;
         this.audit = audit;
         this.reconciliation = reconciliation;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -98,6 +101,7 @@ public class WalletAdministrationService {
         if (changed) {
             wallet.setStatus(target);
             wallet.setUpdatedAt(now);
+            events.walletStatusChanged(actor.id(), walletId, action == Action.FREEZE);
         }
         audit.append(actor.id(), action, walletId, now, reason, previous, target,
                 changed ? Outcome.APPLIED : Outcome.NO_CHANGE);

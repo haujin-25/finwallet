@@ -4,15 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.auth.dto.LoginRequest;
 import finwallet_api.auth.dto.LoginResponse;
 import finwallet_api.auth.service.AuthService;
 import finwallet_api.common.exception.AccountClosedException;
 import finwallet_api.common.exception.AccountSuspendedException;
 import finwallet_api.common.exception.InvalidCredentialsException;
-import finwallet_api.common.security.JwtService;
+import finwallet_api.auth.service.RefreshSessionService;
+import finwallet_api.auth.service.RefreshSessionService.Credentials;
+import java.time.OffsetDateTime;
 import finwallet_api.user.entity.User;
 import finwallet_api.user.repository.UserRepository;
 import java.util.Optional;
@@ -33,13 +37,16 @@ class AuthServiceTest {
     private PasswordEncoder passwordEncoder;
 
     @Mock
-    private JwtService jwtService;
+    private RefreshSessionService sessions;
+
+    @Mock
+    private AuditService audit;
 
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder, jwtService);
+        authService = new AuthService(userRepository, passwordEncoder, sessions, audit);
     }
 
     @Test
@@ -52,17 +59,34 @@ class AuthServiceTest {
 
         when(userRepository.findByEmail("user@finwallet.test")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("Password123!", "$2a$10$hashedPassword")).thenReturn(true);
-        when(jwtService.generateToken("user@finwallet.test", 10L)).thenReturn("mocked.jwt.token");
-        when(jwtService.getExpirationSeconds()).thenReturn(900L);
+        when(userRepository.lockCurrentCredentials(10L, "$2a$10$hashedPassword")).thenReturn(Optional.of(10L));
+        when(sessions.open(10L, "user@finwallet.test", 0)).thenReturn(
+                new Credentials(new LoginResponse("mocked.jwt.token", 900), "mock-refresh", OffsetDateTime.now()));
 
         LoginRequest request = new LoginRequest("user@finwallet.test", "Password123!");
-        LoginResponse response = authService.login(request);
+        LoginResponse response = authService.login(request).response();
+        verify(audit).loginSucceeded(10L);
 
         assertNotNull(response);
         assertEquals("mocked.jwt.token", response.accessToken());
         assertEquals("Bearer", response.tokenType());
         assertEquals(900L, response.expiresIn());
-        verify(jwtService).generateToken("user@finwallet.test", 10L);
+        verify(sessions).open(10L, "user@finwallet.test", 0);
+    }
+
+    @Test
+    void loginCannotIssueSessionWhenVerifiedHashChangedBeforeUserLock() {
+        User user = new User();
+        user.setId(10L);
+        user.setEmail("user@finwallet.test");
+        user.setPasswordHash("$2a$10$oldHash");
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("OldPassword123!", user.getPasswordHash())).thenReturn(true);
+        when(userRepository.lockCurrentCredentials(10L, user.getPasswordHash())).thenReturn(Optional.empty());
+
+        assertThrows(InvalidCredentialsException.class,
+                () -> authService.login(new LoginRequest(user.getEmail(), "OldPassword123!")));
+        verifyNoInteractions(sessions);
     }
 
     @Test

@@ -14,13 +14,18 @@ import { loginSchema, type LoginForm } from "@/utils/validation";
 
 export const Route = createFileRoute("/login")({
   ssr: false,
-  validateSearch: (search: Record<string, unknown>): {
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
     registered?: true | undefined;
     redirect?: string | undefined;
   } => ({
     registered: search["registered"] === true ? true : undefined,
     redirect:
-      typeof search["redirect"] === "string" && search["redirect"].startsWith("/") && !search["redirect"].startsWith("//") && !/[\\\s]/.test(search["redirect"])
+      typeof search["redirect"] === "string" &&
+      search["redirect"].startsWith("/") &&
+      !search["redirect"].startsWith("//") &&
+      !/[\\\s]/.test(search["redirect"])
         ? search["redirect"]
         : undefined,
   }),
@@ -44,7 +49,10 @@ function LoginPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const login = useLogin();
-  const form = useForm<LoginForm>({ resolver: zodResolver(loginSchema), defaultValues: { email: "", password: "" } });
+  const form = useForm<LoginForm>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { email: "", password: "" },
+  });
   const { errors } = form.formState;
 
   const onSubmit = form.handleSubmit((values) =>
@@ -76,9 +84,14 @@ function LoginPage() {
           label="Password"
           error={errors.password?.message}
           labelAction={
-            DEMO_MODE ? <Link to="/forgot-password" className="text-xs font-semibold text-primary hover:underline">
-              Forgot password?
-            </Link> : undefined
+            DEMO_MODE ? (
+              <Link
+                to="/forgot-password"
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                Forgot password?
+              </Link>
+            ) : undefined
           }
         >
           <PasswordInput
@@ -91,7 +104,10 @@ function LoginPage() {
         </FormField>
 
         {login.isError && (
-          <p className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive" role="alert">
+          <p
+            className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive"
+            role="alert"
+          >
             {getErrorMessage(login.error)}
           </p>
         )}

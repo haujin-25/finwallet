@@ -22,7 +22,11 @@ export function generateId(prefix: string, random: () => number = Math.random): 
 }
 
 /** e.g. TRF-20261114-7GH2KQ */
-export function generateReference(prefix: "TRF" | "DEP", date: Date, random: () => number = Math.random): string {
+export function generateReference(
+  prefix: "TRF" | "DEP",
+  date: Date,
+  random: () => number = Math.random,
+): string {
   const ymd = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
   return `${prefix}-${ymd}-${randomCode(6, random)}`;
 }
@@ -54,7 +58,8 @@ export function mockPasswordDigest(password: string): string {
 }
 
 export const mockError = {
-  unauthorized: () => new ApiError(401, "Your session has expired. Please sign in again.", "UNAUTHORIZED"),
+  unauthorized: () =>
+    new ApiError(401, "Your session has expired. Please sign in again.", "UNAUTHORIZED"),
   notFound: (message: string) => new ApiError(404, message, "NOT_FOUND"),
   conflict: (message: string) => new ApiError(409, message, "CONFLICT"),
   unprocessable: (message: string, code = "VALIDATION_FAILED") => new ApiError(422, message, code),

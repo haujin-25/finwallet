@@ -1,4 +1,4 @@
-import type { CurrencyCode, IsoDateString, MinorUnits } from "./api";
+import type { CurrencyCode, IsoDateString, LiveMinorUnits, MinorUnits } from "./api";
 import type { PaymentMethod } from "./payment";
 
 export type TransactionType = "DEPOSIT" | "TRANSFER_IN" | "TRANSFER_OUT";
@@ -46,25 +46,31 @@ export interface TransactionListParams {
   to?: string | undefined;
 }
 
-/** Spring GET /api/transfers/me. Page indices from Spring are zero-based. */
-export interface TransferHistoryItem {
-  transferReference: string;
+export const walletActivityTypes = [
+  "DEPOSIT",
+  "WITHDRAWAL",
+  "TRANSFER_IN",
+  "TRANSFER_OUT",
+  "REVERSAL",
+  "REFUND",
+] as const;
+export type WalletActivityType = (typeof walletActivityTypes)[number];
+
+/** Spring GET /api/wallets/me/activity. Amount is the intended movement in sen. */
+export interface WalletActivityItem {
+  reference: string;
   direction: "INCOMING" | "OUTGOING";
-  amount: MinorUnits;
+  amount: LiveMinorUnits;
   currency: CurrencyCode;
   status: TransactionStatus;
   description: string | null;
-  counterpartyName: string | null;
   createdAt: IsoDateString;
-  operationType: "TRANSFER" | "REVERSAL";
-  reversalOfReference?: string | undefined;
+  operationType: "TRANSFER" | "REVERSAL" | "DEPOSIT" | "WITHDRAWAL" | "REFUND";
 }
 
-export interface TransferHistoryPage {
-  items: TransferHistoryItem[];
+export interface WalletActivityPage {
+  items: WalletActivityItem[];
   page: number;
   size: number;
-  totalElements: number;
-  totalPages: number;
   hasNext: boolean;
 }

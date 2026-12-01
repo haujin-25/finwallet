@@ -1,4 +1,10 @@
-import type { CreateTransferRequest, Paginated, Transfer, TransferQuote, TransferQuoteRequest } from "@/types";
+import type {
+  CreateTransferRequest,
+  Paginated,
+  Transfer,
+  TransferQuote,
+  TransferQuoteRequest,
+} from "@/types";
 import { getDb, saveDb, type MockDb, type MockUserRecord } from "./mock-db";
 import { computeBalances, requireUser, requireWallet, walletTransactions } from "./mock-ledger";
 import {
@@ -11,16 +17,21 @@ import { delay, generateId, generateReference, mockError } from "./mock-utils";
 
 function resolveRecipient(db: MockDb, sender: MockUserRecord, identifier: string): MockUserRecord {
   const needle = identifier.trim().toLowerCase();
-  const recipient = db.users.find((u) => u.email.toLowerCase() === needle || u.userCode.toLowerCase() === needle);
-  if (!recipient) throw mockError.notFound("We couldn't find a FinWallet user with that email or user ID");
-  if (recipient.id === sender.id) throw mockError.unprocessable("You can't send money to your own wallet");
+  const recipient = db.users.find(
+    (u) => u.email.toLowerCase() === needle || u.userCode.toLowerCase() === needle,
+  );
+  if (!recipient)
+    throw mockError.notFound("We couldn't find a FinWallet user with that email or user ID");
+  if (recipient.id === sender.id)
+    throw mockError.unprocessable("You can't send money to your own wallet");
   return recipient;
 }
 
 function validateAmount(amount: number) {
   if (!Number.isInteger(amount)) throw mockError.unprocessable("Amount must be in whole sen");
   if (amount < TRANSFER_MIN) throw mockError.unprocessable("The minimum transfer is RM 1.00");
-  if (amount > TRANSFER_MAX) throw mockError.unprocessable("The maximum per transfer is RM 50,000.00");
+  if (amount > TRANSFER_MAX)
+    throw mockError.unprocessable("The maximum per transfer is RM 50,000.00");
 }
 
 function stripTransfer(record: MockDb["transfers"][number]): Transfer {
@@ -53,11 +64,14 @@ export const mockTransfers = {
     const sender = requireUser(db);
     const senderWallet = requireWallet(db, sender.id);
 
-    const existing = db.transfers.find((t) => t.idempotencyKey === req.idempotencyKey && t.senderWalletId === senderWallet.id);
+    const existing = db.transfers.find(
+      (t) => t.idempotencyKey === req.idempotencyKey && t.senderWalletId === senderWallet.id,
+    );
     if (existing) return stripTransfer(existing);
 
     validateAmount(req.amount);
-    if (senderWallet.status !== "ACTIVE") throw mockError.unprocessable("Your wallet isn't active", "WALLET_INACTIVE");
+    if (senderWallet.status !== "ACTIVE")
+      throw mockError.unprocessable("Your wallet isn't active", "WALLET_INACTIVE");
     const recipient = resolveRecipient(db, sender, req.recipient);
     const recipientWallet = requireWallet(db, recipient.id);
 
@@ -148,7 +162,12 @@ export const mockTransfers = {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       data: all.slice((page - 1) * pageSize, page * pageSize).map(stripTransfer),
-      meta: { page, pageSize, total: all.length, totalPages: Math.max(1, Math.ceil(all.length / pageSize)) },
+      meta: {
+        page,
+        pageSize,
+        total: all.length,
+        totalPages: Math.max(1, Math.ceil(all.length / pageSize)),
+      },
     };
   },
 

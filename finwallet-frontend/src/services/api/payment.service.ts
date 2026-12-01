@@ -8,10 +8,14 @@ export const paymentService = {
   deposit(req: DepositRequest): Promise<Payment> {
     return env.useMockApi
       ? mockPayments.deposit(req)
-      : apiClient.post<Payment>("/payments/deposit", req, { headers: { "Idempotency-Key": req.idempotencyKey } });
+      : apiClient.post<Payment>("/payments/deposit", req, {
+          headers: { "Idempotency-Key": req.idempotencyKey },
+        });
   },
 
   get(id: string): Promise<Payment> {
-    return env.useMockApi ? mockPayments.get(id) : apiClient.get<Payment>(`/payments/${encodeURIComponent(id)}`);
+    return env.useMockApi
+      ? mockPayments.get(id)
+      : apiClient.get<Payment>(`/payments/${encodeURIComponent(id)}`);
   },
 };

@@ -1,5 +1,6 @@
 package finwallet_api.transfer;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.IdempotencyConflictException;
 import finwallet_api.common.exception.InactiveWalletException;
@@ -63,6 +64,9 @@ class TransferServiceTest {
     @Mock
     private TransferPostingTime postingTime;
 
+    @Mock
+    private AuditService audit;
+
     private TransferService transferService;
 
     private Wallet senderWallet;
@@ -73,7 +77,7 @@ class TransferServiceTest {
     void setUp() {
         lenient().when(postingTime.now()).thenReturn(OffsetDateTime.now());
         transferService = new TransferService(
-                transferRepository, ledgerEntryRepository, walletRepository, userRepository, policy, postingTime);
+                transferRepository, ledgerEntryRepository, walletRepository, userRepository, policy, postingTime, audit);
 
         senderWallet = new Wallet();
         senderWallet.setId(1L);

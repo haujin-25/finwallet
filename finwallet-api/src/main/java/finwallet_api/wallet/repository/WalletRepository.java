@@ -20,4 +20,7 @@ public interface WalletRepository extends JpaRepository<Wallet, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT w FROM Wallet w WHERE w.id = :id")
     Optional<Wallet> findByIdWithLock(@Param("id") Long id);
+
+    @Query(value = "SELECT * FROM wallets WHERE id = :id FOR UPDATE SKIP LOCKED", nativeQuery = true)
+    Optional<Wallet> tryLockById(@Param("id") Long id);
 }

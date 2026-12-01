@@ -8,8 +8,42 @@
 // hosting already compresses at the edge.
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import { loadEnv } from "vite";
+import { mockApiEnabled, validateApiUrl } from "./src/config/env-policy";
+import { springApiUrl } from "./src/config/upstream.server";
 
 export default defineConfig({
+  // These preview loggers forward raw framework errors. Use FinWallet diagnostics instead.
+  serverFnErrorLogger: false,
+  ssrErrorLogger: false,
+  plugins: [
+    {
+      name: "finwallet-environment",
+      configResolved(config) {
+        const building = config.command === "build";
+        const release = building || config.isProduction;
+        if (building && !config.isProduction) {
+          throw new Error(
+            "Release builds require NODE_ENV=production. Unset NODE_ENV or set it to production.",
+          );
+        }
+        mockApiEnabled(config.env["VITE_USE_MOCK_API"], release);
+        const legacyUrl = config.env["VITE_API_BASE_URL"];
+        if (legacyUrl !== undefined) validateApiUrl(legacyUrl, "VITE_API_BASE_URL", release);
+      },
+      configureServer({ config }) {
+        if (!config.isProduction && !mockApiEnabled(config.env["VITE_USE_MOCK_API"], false)) {
+          const local = loadEnv(
+            config.mode,
+            config.envDir || config.root,
+            "FINWALLET_API_BASE_URL",
+          );
+          const upstream = springApiUrl(local, false);
+          process.env["FINWALLET_API_BASE_URL"] ??= upstream;
+        }
+      },
+    },
+  ],
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

@@ -6,9 +6,15 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "FinWallet — Send and manage ringgit" },
-      { name: "description", content: "Sign in to FinWallet to view your balance, send money and track transactions." },
+      {
+        name: "description",
+        content: "Sign in to FinWallet to view your balance, send money and track transactions.",
+      },
       { property: "og:title", content: "FinWallet — Send and manage ringgit" },
-      { property: "og:description", content: "A modern digital wallet for sending and managing ringgit." },
+      {
+        property: "og:description",
+        content: "A modern digital wallet for sending and managing ringgit.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

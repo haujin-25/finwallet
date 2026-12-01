@@ -19,8 +19,12 @@ const inFlightTransfers = new Map<
 >();
 
 export const transferService = {
-  async send(accountEmail: string, request: SpringTransferRequest): Promise<SpringTransferResult> {
-    const key = JSON.stringify([accountEmail, request.idempotencyKey]);
+  async send(
+    accountEmail: string,
+    request: SpringTransferRequest,
+    sessionVersion: string,
+  ): Promise<SpringTransferResult> {
+    const key = JSON.stringify([accountEmail, sessionVersion, request.idempotencyKey]);
     const payload = JSON.stringify(request);
     const inFlight = inFlightTransfers.get(key);
     if (inFlight) {
@@ -33,7 +37,7 @@ export const transferService = {
       };
     }
 
-    const promise = postTransfer({ data: { accountEmail, request } })
+    const promise = postTransfer({ data: { accountEmail, request, sessionVersion } })
       .catch((): SpringTransferResult => ({
         outcome: "unknown",
         status: 0,

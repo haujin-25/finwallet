@@ -33,9 +33,12 @@ export const mockTransactions = {
       .filter(
         (tx) =>
           !search ||
-          [tx.reference, tx.counterparty.name, tx.counterparty.identifier, tx.description ?? ""].some((field) =>
-            field.toLowerCase().includes(search),
-          ),
+          [
+            tx.reference,
+            tx.counterparty.name,
+            tx.counterparty.identifier,
+            tx.description ?? "",
+          ].some((field) => field.toLowerCase().includes(search)),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 

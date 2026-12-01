@@ -25,12 +25,20 @@ export function DepositForm({
   defaultValues: DepositFormValues;
   onSubmit: (values: DepositFormValues) => void;
 }) {
-  const form = useForm<DepositFormValues>({ resolver: zodResolver(depositFormSchema), defaultValues });
+  const form = useForm<DepositFormValues>({
+    resolver: zodResolver(depositFormSchema),
+    defaultValues,
+  });
   const { errors, isSubmitting } = form.formState;
 
   return (
     <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6" noValidate>
-      <FormField id="amount" label="Deposit amount" error={errors.amount?.message} hint="Between RM 10.00 and RM 30,000.00">
+      <FormField
+        id="amount"
+        label="Deposit amount"
+        error={errors.amount?.message}
+        hint="Between RM 10.00 and RM 30,000.00"
+      >
         <AmountInput id="amount" aria-invalid={!!errors.amount} {...form.register("amount")} />
       </FormField>
       <div className="-mt-3 flex flex-wrap gap-2">
@@ -65,13 +73,17 @@ export function DepositForm({
                     onClick={() => field.onChange(method.id)}
                     className={cn(
                       "flex items-center gap-4 rounded-xl border bg-card px-4 py-3.5 text-left transition-all",
-                      selected ? "border-primary ring-4 ring-primary/10" : "hover:border-input hover:bg-muted/50",
+                      selected
+                        ? "border-primary ring-4 ring-primary/10"
+                        : "hover:border-input hover:bg-muted/50",
                     )}
                   >
                     <span
                       className={cn(
                         "inline-flex size-10 items-center justify-center rounded-xl",
-                        selected ? "bg-primary text-primary-foreground" : "bg-secondary text-primary",
+                        selected
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-secondary text-primary",
                       )}
                     >
                       <Icon className="size-4" />
@@ -83,13 +95,19 @@ export function DepositForm({
                           Simulated
                         </Badge>
                       </span>
-                      <span className="block text-xs text-muted-foreground">{method.description}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {method.description}
+                      </span>
                     </span>
-                    <span className="hidden text-xs font-medium text-muted-foreground sm:block">{method.processingTime}</span>
+                    <span className="hidden text-xs font-medium text-muted-foreground sm:block">
+                      {method.processingTime}
+                    </span>
                     <span
                       className={cn(
                         "size-4 rounded-full border-2",
-                        selected ? "border-primary bg-primary shadow-[inset_0_0_0_2px_var(--card)]" : "border-input",
+                        selected
+                          ? "border-primary bg-primary shadow-[inset_0_0_0_2px_var(--card)]"
+                          : "border-input",
                       )}
                     />
                   </button>

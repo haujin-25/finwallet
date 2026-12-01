@@ -36,6 +36,7 @@ public class LedgerReconciliationService {
         discrepancies.addAll(funding.findOperationDiscrepancies());
         discrepancies.addAll(funding.findJournalDiscrepancies());
         discrepancies.addAll(funding.findSettlementDiscrepancies());
+        discrepancies.addAll(funding.findRefundDiscrepancies());
 
         return new ReconciliationReport(snapshot.timestamp(), snapshot.wallets(), snapshot.transfers(),
                 discrepancies.size(), List.copyOf(discrepancies),

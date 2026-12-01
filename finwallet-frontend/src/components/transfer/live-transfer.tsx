@@ -9,6 +9,7 @@ import { ResultPanel } from "@/components/money/result-panel";
 import { StepIndicator } from "@/components/money/step-indicator";
 import { Button } from "@/components/ui/button";
 import { currentWalletQuery, queryKeys } from "@/hooks/queries";
+import { invalidateFinancialQuery } from "@/hooks/use-financial-query";
 import { ApiError, getErrorMessage, transferService } from "@/services";
 import {
   clearPendingTransfer,
@@ -36,9 +37,13 @@ function restoreReview(userId: string): { review: Review | null; issue: Issue | 
   }
 }
 
-export function LiveTransfer({ user }: { user: Pick<User, "id" | "email"> }) {
+export function LiveTransfer({
+  user,
+}: {
+  user: Pick<User, "id" | "email"> & { sessionVersion: string };
+}) {
   const queryClient = useQueryClient();
-  const walletOptions = currentWalletQuery(user.id);
+  const walletOptions = currentWalletQuery(user.id, user.sessionVersion);
   const wallet = useQuery(walletOptions);
   const [initial] = useState(() => restoreReview(user.id));
   const [review, setReview] = useState(initial.review);
@@ -85,14 +90,15 @@ export function LiveTransfer({ user }: { user: Pick<User, "id" | "email"> }) {
     setPending(true);
     setIssue(null);
     try {
-      const result = await transferService.send(user.email, request);
+      const result = await transferService.send(user.email, request, user.sessionVersion);
       if (result.outcome === "confirmed") {
         setReceipt(result.receipt);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.transferHistory(user.id) });
-        const walletFilter = { queryKey: walletOptions.queryKey, exact: true };
-        void queryClient
-          .cancelQueries(walletFilter)
-          .then(() => queryClient.invalidateQueries(walletFilter));
+        void Promise.all([
+          invalidateFinancialQuery(queryClient, {
+            queryKey: queryKeys.walletActivity(user.id, user.sessionVersion),
+          }),
+          invalidateFinancialQuery(queryClient, { queryKey: walletOptions.queryKey, exact: true }),
+        ]);
       } else {
         setIssue({ message: result.message, signIn: result.status === 401 });
         if (result.status === 401 && !uncertain) return;

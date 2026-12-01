@@ -1,4 +1,5 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import type { JSX } from "react";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, redirect, type ErrorComponentProps } from "@tanstack/react-router";
 import { ArrowRight, LockKeyhole, Receipt, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/common/empty-state";
@@ -16,6 +17,7 @@ import {
   walletQuery,
   walletSummaryQuery,
 } from "@/hooks/queries";
+import { useFinancialAccessError, useFinancialFocusRefresh } from "@/hooks/use-financial-query";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { DEMO_MODE } from "@/config/demo";
 import { ApiError } from "@/services";
@@ -35,7 +37,10 @@ export const Route = createFileRoute("/_authenticated/overview")({
   loader: async ({ context: { queryClient, user } }) => {
     if (!DEMO_MODE) {
       try {
-        return await queryClient.fetchQuery(currentWalletQuery(user.id));
+        await queryClient.fetchQuery(
+          currentWalletQuery(user.id, "sessionVersion" in user ? user.sessionVersion : ""),
+        );
+        return;
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           queryClient.clear();
@@ -57,9 +62,22 @@ export const Route = createFileRoute("/_authenticated/overview")({
   component: DEMO_MODE ? OverviewPage : SignedInOverview,
 });
 
-function SignedInOverview() {
+function SignedInOverview(): JSX.Element | null {
   const user = useCurrentUser();
-  const wallet = Route.useLoaderData();
+  const { user: loadedUser } = Route.useRouteContext();
+  const sessionVersion = "sessionVersion" in loadedUser ? loadedUser.sessionVersion : "";
+  const query = useQuery(currentWalletQuery(loadedUser.id, sessionVersion));
+  const rejected = useFinancialAccessError(query.error, sessionVersion);
+  useFinancialFocusRefresh(query);
+  if (rejected)
+    return query.error instanceof ApiError && query.error.status === 401 ? null : (
+      <EmptyState
+        icon={LockKeyhole}
+        title="Wallet access denied"
+        description="You do not have permission to view this wallet."
+      />
+    );
+  if (!query.data) return <PageSkeleton />;
 
   return (
     <div className="space-y-6 animate-rise">
@@ -68,7 +86,12 @@ function SignedInOverview() {
         title={user.fullName.split(" ")[0] ?? user.fullName}
         description="Here's where your money stands today."
       />
-      {wallet && <BalanceCard wallet={wallet} showActions={false} />}
+      {query.isRefetchError && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Balance could not be refreshed. Showing the last confirmed balance.
+        </p>
+      )}
+      <BalanceCard wallet={query.data} showActions={false} />
     </div>
   );
 }

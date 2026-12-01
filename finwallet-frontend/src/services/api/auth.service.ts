@@ -5,7 +5,8 @@ import { ApiError } from "./api-error";
 import { getSession, loginSession, logoutSession, registerSession } from "./auth-session";
 import { tokenStorage } from "./token-storage";
 
-export type SessionUser = User | Pick<User, "id" | "email" | "fullName">;
+export type SessionUser =
+  User | (Pick<User, "id" | "email" | "fullName"> & { sessionVersion: string });
 
 function unwrap<T>(
   result: { ok: true; data: T } | { ok: false; status: number; message: string },
@@ -31,7 +32,7 @@ export const authService = {
     }
   },
 
-  async logout(): Promise<void> {
+  async logout(): Promise<{ backendRevocationConfirmed: boolean | null }> {
     if (!env.useMockApi) return logoutSession();
     const refreshToken = tokenStorage.getRefreshToken();
     try {
@@ -39,6 +40,7 @@ export const authService = {
     } finally {
       tokenStorage.clear();
     }
+    return { backendRevocationConfirmed: true };
   },
 
   async getCurrentUser(): Promise<SessionUser | null> {
@@ -57,7 +59,12 @@ export const authService = {
     if (!result.ok && [401, 403, 404].includes(result.status)) return null;
     const user = unwrap(result);
     if (!user || user.status !== "ACTIVE") return null;
-    return { id: String(user.id), email: user.email, fullName: user.fullName };
+    return {
+      id: String(user.id),
+      email: user.email,
+      fullName: user.fullName,
+      sessionVersion: user.sessionVersion,
+    };
   },
 
   forgotPassword(req: ForgotPasswordRequest): Promise<{ message: string }> {

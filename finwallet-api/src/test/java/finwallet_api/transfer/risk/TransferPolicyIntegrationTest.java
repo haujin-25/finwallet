@@ -48,10 +48,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
+        "finwallet.deployment-mode=local",
+        "server.address=127.0.0.1",
+        "finwallet.dev.funding.enabled=true",
+        "finwallet.dev.funding.token=integration-test-dev-funding-token",
         "finwallet.transfer.max-amount-sen=6000", "finwallet.transfer.daily-max-amount-sen=10000",
         "finwallet.transfer.daily-max-count=3", "finwallet.transfer.risk-large-amount-sen=5000",
         "finwallet.transfer.risk-rapid-count=2", "finwallet.transfer.risk-distinct-recipients=2"
 })
+@org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
 class TransferPolicyIntegrationTest {
 

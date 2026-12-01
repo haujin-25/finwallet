@@ -55,10 +55,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             Claims claims = jwtService.extractAllClaims(token);
             String email = claims.getSubject();
             Long claimedUserId = claims.get("userId", Long.class);
+            Long version = claims.get("credentialVersion", Long.class);
+            // Pre-upgrade tokens stay usable only until the account's first credential change.
+            long issuedVersion = version == null ? 0 : version;
 
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
                 userRepository.findByEmail(email).ifPresent(user -> {
                     if (ACTIVE_STATUS.equalsIgnoreCase(user.getStatus())
+                            && issuedVersion == user.getCredentialVersion()
                             && (claimedUserId == null || claimedUserId.equals(user.getId()))) {
                         UserPrincipal principal = new UserPrincipal(user.getId(), user.getEmail());
                         UsernamePasswordAuthenticationToken authentication =

@@ -25,7 +25,13 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
   );
 }
 
-export function RouteNotFound({ title = "Not found", description }: { title?: string; description?: string }) {
+export function RouteNotFound({
+  title = "Not found",
+  description,
+}: {
+  title?: string;
+  description?: string;
+}) {
   return (
     <div className="mx-auto flex max-w-md flex-col items-center py-20 text-center">
       <span className="mb-4 inline-flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">

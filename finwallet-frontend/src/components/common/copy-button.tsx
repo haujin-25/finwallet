@@ -3,7 +3,15 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-export function CopyButton({ value, label, className }: { value: string; label: string; className?: string  | undefined}) {
+export function CopyButton({
+  value,
+  label,
+  className,
+}: {
+  value: string;
+  label: string;
+  className?: string | undefined;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <button

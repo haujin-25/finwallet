@@ -27,6 +27,7 @@ public record ReconciliationDiscrepancy(
         RESERVATION_MISMATCH,
         FUNDING_OPERATION_MISMATCH,
         FUNDING_ENTRY_MISMATCH,
-        SETTLEMENT_ACCOUNT_MISMATCH
+        SETTLEMENT_ACCOUNT_MISMATCH,
+        REFUND_MISMATCH
     }
 }

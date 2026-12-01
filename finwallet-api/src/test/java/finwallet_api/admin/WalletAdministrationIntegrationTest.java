@@ -63,7 +63,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "finwallet.deployment-mode=local",
+        "server.address=127.0.0.1",
+        "finwallet.dev.funding.enabled=true",
+        "finwallet.dev.funding.token=integration-test-dev-funding-token"
+})
+@org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
 class WalletAdministrationIntegrationTest {
 
@@ -212,11 +218,12 @@ class WalletAdministrationIntegrationTest {
     }
 
     @Test
-    void frozenWalletBlocksNewMoneyMovementButExistingPendingFundingCanSettle() throws Exception {
+    void frozenWalletBlocksNewMoneyMovementButDispatchedFundingCanSettle() throws Exception {
         fund(alice, 1000);
         fund(bob, 1000);
         var original = transfers.transfer(alice.userId(), new TransferRequest(bob.email(), 100L, null, "reversal"));
         var pending = requestWithdrawal(alice, 300);
+        assertThat(settlement.claimForDispatch(pending.reference())).isTrue();
         var deposit = funding.request(alice.userId(), FundingType.DEPOSIT, new FundingRequest(50L, "pending", null));
         change("freeze", "Review").andExpect(status().isOk());
 

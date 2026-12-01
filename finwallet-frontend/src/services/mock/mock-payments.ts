@@ -16,13 +16,17 @@ export const mockPayments = {
     const db = getDb();
     const wallet = requireWallet(db, requireUser(db).id);
 
-    const existing = db.payments.find((p) => p.idempotencyKey === req.idempotencyKey && p.walletId === wallet.id);
+    const existing = db.payments.find(
+      (p) => p.idempotencyKey === req.idempotencyKey && p.walletId === wallet.id,
+    );
     if (existing) return stripPayment(existing);
 
     if (!Number.isInteger(req.amount)) throw mockError.unprocessable("Amount must be in whole sen");
     if (req.amount < DEPOSIT_MIN) throw mockError.unprocessable("The minimum deposit is RM 10.00");
-    if (req.amount > DEPOSIT_MAX) throw mockError.unprocessable("The maximum per deposit is RM 30,000.00");
-    if (wallet.status !== "ACTIVE") throw mockError.unprocessable("Your wallet isn't active", "WALLET_INACTIVE");
+    if (req.amount > DEPOSIT_MAX)
+      throw mockError.unprocessable("The maximum per deposit is RM 30,000.00");
+    if (wallet.status !== "ACTIVE")
+      throw mockError.unprocessable("Your wallet isn't active", "WALLET_INACTIVE");
 
     const outcome = decideDepositOutcome(req);
     const now = new Date();

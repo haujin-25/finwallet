@@ -1,5 +1,6 @@
 package finwallet_api.transfer.dto;
 
+import finwallet_api.common.money.MinorUnitJson;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -44,15 +45,10 @@ public record TransferRequest(
                 return context.reportInputMismatch(this, "Expected a JSON object");
             }
 
-            JsonNode amount = body.path("amount");
-            if (!amount.isMissingNode() && !amount.isNull()
-                    && (!amount.isIntegralNumber() || !amount.canConvertToLong())) {
-                return context.reportInputMismatch(this, "Expected an integer amount in minor units");
-            }
-
+            Long amount = MinorUnitJson.readAmount(body.path("amount"), context);
             return new TransferRequest(
                     readString(body, "recipientEmail", context),
-                    amount.isIntegralNumber() ? amount.asLong() : null,
+                    amount,
                     readString(body, "description", context),
                     readString(body, "idempotencyKey", context));
         }

@@ -12,6 +12,7 @@ it("shares an in-flight request and refuses to send a different payload under th
       finish = resolve;
     }),
   );
+  const version = "test-session";
   const account = "alice@example.com";
   const request = {
     recipientEmail: "bob@example.com",
@@ -20,9 +21,9 @@ it("shares an in-flight request and refuses to send a different payload under th
     idempotencyKey: "key",
   };
 
-  const first = transferService.send(account, request);
-  const duplicate = transferService.send(account, { ...request });
-  expect(await transferService.send(account, { ...request, amount: 1 })).toMatchObject({
+  const first = transferService.send(account, request, version);
+  const duplicate = transferService.send(account, { ...request }, version);
+  expect(await transferService.send(account, { ...request, amount: 1 }, version)).toMatchObject({
     outcome: "unknown",
     status: 409,
   });
@@ -36,6 +37,8 @@ it("shares an in-flight request and refuses to send a different payload under th
   expect(await Promise.all([first, duplicate])).toEqual([outcome, outcome]);
 
   vi.mocked(postTransfer).mockResolvedValueOnce(outcome);
-  await transferService.send(account, request);
-  expect(postTransfer).toHaveBeenNthCalledWith(2, { data: { accountEmail: account, request } });
+  await transferService.send(account, request, version);
+  expect(postTransfer).toHaveBeenNthCalledWith(2, {
+    data: { accountEmail: account, request, sessionVersion: version },
+  });
 });

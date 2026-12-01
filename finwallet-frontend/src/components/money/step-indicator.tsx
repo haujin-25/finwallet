@@ -19,7 +19,14 @@ export function StepIndicator({ steps, current }: { steps: string[]; current: nu
             >
               {done ? <Check className="size-3" /> : index + 1}
             </span>
-            <span className={cn(active ? "text-foreground" : "text-muted-foreground", "hidden sm:inline")}>{label}</span>
+            <span
+              className={cn(
+                active ? "text-foreground" : "text-muted-foreground",
+                "hidden sm:inline",
+              )}
+            >
+              {label}
+            </span>
             {index < steps.length - 1 && <span className="mx-1 h-px w-6 bg-border sm:w-10" />}
           </li>
         );

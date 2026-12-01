@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { positiveSen } from "./monetary-contract";
 import type { SpringTransferRequest } from "@/types";
 
 export const springTransferRequest: z.ZodType<SpringTransferRequest> = z.object({
   recipientEmail: z.string().email().max(255),
-  amount: z.number().int().safe().positive(),
+  amount: positiveSen,
   description: z
     .string()
     .refine((value) => !value.includes("\0") && [...value].length <= 500)

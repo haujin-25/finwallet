@@ -25,6 +25,9 @@ public class JwtService {
             @Value("${jwt.secret}") String secret,
             @Value("${jwt.expiration-seconds:900}") long expirationSeconds
     ) {
+        if (expirationSeconds < 1 || expirationSeconds > 900) {
+            throw new IllegalArgumentException("JWT lifetime must be between 1 and 900 seconds");
+        }
         this.signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         // Pin verification to the same algorithm the previous signer selected for this key length.
         this.signingAlgorithm = switch (signingKey.getAlgorithm()) {
@@ -47,7 +50,15 @@ public class JwtService {
         return generateToken(email, userId, expirationSeconds * 1000L);
     }
 
+    public String generateVersionedToken(String email, Long userId, long credentialVersion) {
+        return generateToken(email, userId, expirationSeconds * 1000L, credentialVersion);
+    }
+
     public String generateToken(String email, Long userId, long expirationMillis) {
+        return generateToken(email, userId, expirationMillis, 0);
+    }
+
+    private String generateToken(String email, Long userId, long expirationMillis, long credentialVersion) {
         long nowMillis = System.currentTimeMillis();
         Date issuedAt = new Date(nowMillis);
         Date expiration = new Date(nowMillis + expirationMillis);
@@ -55,6 +66,7 @@ public class JwtService {
         var builder = Jwts.builder()
                 .subject(email)
                 .issuedAt(issuedAt)
+                .claim("credentialVersion", credentialVersion)
                 .expiration(expiration)
                 .signWith(signingKey, signingAlgorithm);
 

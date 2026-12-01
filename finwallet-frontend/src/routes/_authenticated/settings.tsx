@@ -14,9 +14,15 @@ export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({
     meta: [
       { title: "Settings — FinWallet" },
-      { name: "description", content: "Manage your FinWallet profile, password and notifications." },
+      {
+        name: "description",
+        content: "Manage your FinWallet profile, password and notifications.",
+      },
       { property: "og:title", content: "Settings — FinWallet" },
-      { property: "og:description", content: "Manage your FinWallet profile, password and notifications." },
+      {
+        property: "og:description",
+        content: "Manage your FinWallet profile, password and notifications.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -30,7 +36,15 @@ export const Route = createFileRoute("/_authenticated/settings")({
   component: SettingsPage,
 });
 
-function Panel({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
+function Panel({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="rounded-2xl border bg-card p-6 shadow-card sm:p-8">
       <h2 className="text-base font-bold">{title}</h2>
@@ -44,7 +58,10 @@ function SettingsPage() {
   const user = useCurrentUser();
   return (
     <div className="space-y-6 animate-rise">
-      <PageHeader title="Settings" description="Your profile, security and notification preferences." />
+      <PageHeader
+        title="Settings"
+        description="Your profile, security and notification preferences."
+      />
       <Tabs defaultValue="profile" className="space-y-6">
         <TabsList className="h-11 rounded-xl bg-secondary p-1">
           <TabsTrigger value="profile" className="h-9 gap-2 rounded-lg px-4 font-semibold">
@@ -58,7 +75,10 @@ function SettingsPage() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="profile">
-          <Panel title="Personal information" description="How you appear to people you send money to.">
+          <Panel
+            title="Personal information"
+            description="How you appear to people you send money to."
+          >
             {"createdAt" in user && <ProfileForm user={user} />}
           </Panel>
         </TabsContent>
@@ -68,7 +88,10 @@ function SettingsPage() {
           </Panel>
         </TabsContent>
         <TabsContent value="notifications">
-          <Panel title="Notification preferences" description="Choose what we tell you about. Delivery is a placeholder until email is connected.">
+          <Panel
+            title="Notification preferences"
+            description="Choose what we tell you about. Delivery is a placeholder until email is connected."
+          >
             <NotificationSettings />
           </Panel>
         </TabsContent>

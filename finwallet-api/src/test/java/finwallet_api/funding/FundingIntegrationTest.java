@@ -52,6 +52,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
+        "finwallet.deployment-mode=local",
+        "server.address=127.0.0.1",
         "finwallet.dev.funding.enabled=true",
         "finwallet.dev.funding.token=integration-test-dev-funding-token"
 })
@@ -337,8 +339,10 @@ class FundingIntegrationTest {
         var withdrawal = request(alice, FundingType.WITHDRAWAL, 750, "seed");
         assertWallet(alice, 1000, 750);
         assertThat(entries(withdrawal)).isEmpty();
-        assertThat(settlement.checkStatus(withdrawal.reference(), Scenario.TIMEOUT)).isEqualTo(withdrawal);
-        assertThat(request(alice, FundingType.WITHDRAWAL, 750, "seed")).isEqualTo(withdrawal);
+        var unknown = settlement.checkStatus(withdrawal.reference(), Scenario.TIMEOUT);
+        assertThat(unknown.status()).isEqualTo(FundingStatus.PENDING);
+        assertThat(unknown.withdrawalState().name()).isEqualTo("UNKNOWN");
+        assertThat(request(alice, FundingType.WITHDRAWAL, 750, "seed")).isEqualTo(unknown);
         assertWallet(alice, 1000, 750);
 
         mvc.perform(get("/api/wallets/me").header("Authorization", authorization(alice)))
@@ -396,6 +400,54 @@ class FundingIntegrationTest {
     }
 
     @Test
+    void exactWireAmountsAndConcurrentCreditsAtStorageBoundaryPreserveTheLedger() throws Exception {
+        var baseline = reconciliation.reconcile().discrepancies();
+        String largeDeposit = """
+                {"amount":"9223372036854775806","idempotencyKey":"exact-deposit"}
+                """;
+        mvc.perform(post("/api/deposits").header("Authorization", authorization(bob))
+                        .contentType(MediaType.APPLICATION_JSON).content(largeDeposit))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.amount").value("9223372036854775806"));
+        settlement.checkStatus(request(bob, FundingType.DEPOSIT, Long.MAX_VALUE - 1, "exact-deposit").reference(),
+                Scenario.SUCCESS);
+        fund(alice, 2);
+
+        mvc.perform(post("/api/transfers").header("Authorization", authorization(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"amount":9007199254740992,"recipientEmail":"%s","idempotencyKey":"unsafe"}
+                                """.formatted(bob.email())))
+                .andExpect(status().isBadRequest());
+        assertWallet(alice, 2, 0);
+        assertWallet(bob, Long.MAX_VALUE - 1, 0);
+
+        var outcomes = concurrently(() -> creditAtBoundary("boundary-1"), () -> creditAtBoundary("boundary-2"));
+        assertThat(outcomes).containsExactlyInAnyOrder("posted", "overflow");
+        assertWallet(alice, 1, 0);
+        assertWallet(bob, Long.MAX_VALUE, 0);
+        mvc.perform(get("/api/wallets/me").header("Authorization", authorization(bob)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.balance").value("9223372036854775807"))
+                .andExpect(jsonPath("$.availableBalance").value("9223372036854775807"))
+                .andExpect(jsonPath("$.reservedBalance").value(0));
+        mvc.perform(get("/api/wallets/me/activity").header("Authorization", authorization(bob))
+                        .param("type", "DEPOSIT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].amount").value("9223372036854775806"));
+        assertThat(reconciliation.reconcile().discrepancies()).containsExactlyElementsOf(baseline);
+    }
+
+    private String creditAtBoundary(String key) {
+        try {
+            transfers.transfer(alice.userId(), new TransferRequest(bob.email(), 1L, null, key));
+            return "posted";
+        } catch (ArithmeticException overflow) {
+            return "overflow";
+        }
+    }
+
+    @Test
     void activityShowsAllOperationTypesAndReconciliationIncludesFundingAndHolds() throws Exception {
         var baseline = reconciliation.reconcile().discrepancies();
         fund(alice, 1000);
@@ -426,6 +478,24 @@ class FundingIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.hasNext").value(true))
                 .andExpect(jsonPath("$.items[0].operationType").value("REVERSAL"));
+        mvc.perform(get("/api/wallets/me/activity").header("Authorization", authorization(bob))
+                        .param("type", "WITHDRAWAL").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.items[0].reference").value(hold.reference()))
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"));
+        mvc.perform(get("/api/wallets/me/activity").header("Authorization", authorization(bob))
+                        .param("type", "TRANSFER_IN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].direction").value("INCOMING"));
+        mvc.perform(get("/api/wallets/me/activity").header("Authorization", authorization(bob))
+                        .param("type", "TRANSFER_OUT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get("/api/wallets/me/activity").header("Authorization", authorization(bob))
+                        .param("type", "INVALID"))
+                .andExpect(status().isBadRequest());
+
     }
 
     @ParameterizedTest
@@ -535,6 +605,9 @@ class FundingIntegrationTest {
             assertThat(funding.get(alice.userId(), pending.reference())).isEqualTo(pending);
             assertWallet(alice, withdrawal ? 1000 : 0, withdrawal ? 500 : 0);
             assertThat(entries(pending)).isEmpty();
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM funding_provider_events WHERE operation_reference = ?
+                    """, Long.class, pending.reference())).isZero();
         } finally {
             reset(journalSpy);
         }

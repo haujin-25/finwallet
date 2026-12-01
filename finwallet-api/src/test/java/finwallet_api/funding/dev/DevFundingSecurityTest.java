@@ -1,5 +1,6 @@
 package finwallet_api.funding.dev;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.GlobalExceptionHandler;
 import finwallet_api.funding.dto.FundingResponse;
 import finwallet_api.funding.entity.FundingStatus;
@@ -35,12 +36,17 @@ class DevFundingSecurityTest {
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()
             .withUserConfiguration(WebSecurityTestConfig.class, DevFundingSecurityConfig.class,
                     DevFundingController.class, GlobalExceptionHandler.class)
-            .withBean(FundingSettlementService.class, () -> settlement);
+            .withBean(FundingSettlementService.class, () -> settlement)
+            .withBean(AuditService.class, () -> mock(AuditService.class));
+
+    private WebApplicationContextRunner localRunner() {
+        return runner.withPropertyValues("finwallet.deployment-mode=local", "server.address=127.0.0.1");
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"prod", "production", "local,production", "test,staging", "staging"})
     void enabledFlagCannotRegisterTheEndpointWithNonDevelopmentProfiles(String profiles) {
-        runner.withPropertyValues("spring.profiles.active=" + profiles, "finwallet.dev.funding.enabled=true")
+        localRunner().withPropertyValues("spring.profiles.active=" + profiles, "finwallet.dev.funding.enabled=true")
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(DevFundingController.class);
                     assertThat(context).doesNotHaveBean("devFundingSecurityFilterChain");
@@ -51,7 +57,7 @@ class DevFundingSecurityTest {
 
     @Test
     void localProfileAloneDoesNotEnableTheEndpoint() {
-        runner.withPropertyValues("spring.profiles.active=local")
+        localRunner().withPropertyValues("spring.profiles.active=local")
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(DevFundingController.class);
                     assertThat(context).doesNotHaveBean("devFundingSecurityFilterChain");
@@ -60,13 +66,25 @@ class DevFundingSecurityTest {
 
     @Test
     void enabledFlagNeedsAnExplicitDevelopmentProfile() {
-        runner.withPropertyValues("spring.profiles.default=local", "finwallet.dev.funding.enabled=true")
+        localRunner().withPropertyValues("spring.profiles.default=local", "finwallet.dev.funding.enabled=true")
                 .run(context -> assertThat(context).doesNotHaveBean(DevFundingController.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"finwallet.deployment-mode=production", "server.address=0.0.0.0", "server.address="})
+    void localProfileAndEnabledFlagRequireIndependentDeploymentGuards(String override) {
+        localRunner().withPropertyValues("spring.profiles.active=local", "finwallet.dev.funding.enabled=true",
+                        "finwallet.dev.funding.token=" + TOKEN)
+                .withPropertyValues(override)
+                .run(context -> {
+                    assertThat(context).doesNotHaveBean(DevFundingController.class);
+                    assertThat(context).doesNotHaveBean("devFundingSecurityFilterChain");
+                });
     }
 
     @Test
     void missingTokenConfigurationFailsClosed() {
-        runner.withPropertyValues("spring.profiles.active=local", "finwallet.dev.funding.enabled=true")
+        localRunner().withPropertyValues("spring.profiles.active=local", "finwallet.dev.funding.enabled=true")
                 .run(context -> {
                     assertThat(context).hasSingleBean(DevFundingController.class);
                     MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()
@@ -78,7 +96,7 @@ class DevFundingSecurityTest {
 
     @Test
     void requiresTheDevTokenAndALoopbackConnection() {
-        runner.withPropertyValues("spring.profiles.active=local", "finwallet.dev.funding.enabled=true",
+        localRunner().withPropertyValues("spring.profiles.active=local", "finwallet.dev.funding.enabled=true",
                         "finwallet.dev.funding.token=" + TOKEN)
                 .run(context -> {
                     MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
@@ -91,13 +109,20 @@ class DevFundingSecurityTest {
                         return request;
                     })).andExpect(status().isForbidden());
                     mvc.perform(post(PATH).header("X-Dev-Funding-Token", TOKEN)
-                                    .contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"TIMEOUT\"}"))
+                                    .contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"INVALID\"}"))
                             .andExpect(status().isBadRequest());
+                    mvc.perform(post(PATH).header("X-Dev-Funding-Token", TOKEN)
+                                    .header("Forwarded", "for=192.0.2.10"))
+                            .andExpect(status().isForbidden());
+                    mvc.perform(post(PATH).header("X-Dev-Funding-Token", TOKEN).with(request -> {
+                        request.setServerName("wallet.example.test");
+                        return request;
+                    })).andExpect(status().isForbidden());
                     verifyNoInteractions(settlement);
 
                     var now = OffsetDateTime.now();
                     when(settlement.checkStatus("DEP-test", Scenario.SUCCESS)).thenReturn(new FundingResponse(
-                            "DEP-test", FundingType.DEPOSIT, FundingStatus.COMPLETED, 10000, "MYR", null, now, now));
+                            "DEP-test", FundingType.DEPOSIT, FundingStatus.COMPLETED, 10000, "MYR", null, now, now, null, null));
                     mvc.perform(post(PATH).header("X-Dev-Funding-Token", TOKEN)
                                     .contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"SUCCESS\"}"))
                             .andExpect(status().isOk())

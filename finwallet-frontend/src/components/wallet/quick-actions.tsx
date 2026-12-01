@@ -4,7 +4,12 @@ import { ArrowUpRight, ChevronRight, ListOrdered, Plus } from "lucide-react";
 const ACTIONS = [
   { to: "/deposit", label: "Deposit", hint: "Top up your wallet", icon: Plus },
   { to: "/transfer", label: "Transfer", hint: "Send to a FinWallet user", icon: ArrowUpRight },
-  { to: "/transactions", label: "View transactions", hint: "Full history & filters", icon: ListOrdered },
+  {
+    to: "/transactions",
+    label: "View transactions",
+    hint: "Full history & filters",
+    icon: ListOrdered,
+  },
 ] as const;
 
 export function QuickActions() {

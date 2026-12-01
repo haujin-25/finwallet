@@ -28,6 +28,6 @@ public class DevFundingController {
     }
 
     public record SettlementRequest(
-            @NotBlank @Pattern(regexp = "SUCCESS|FAILURE") String outcome
+            @NotBlank @Pattern(regexp = "SUCCESS|FAILURE|TIMEOUT") String outcome
     ) {}
 }

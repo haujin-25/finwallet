@@ -37,7 +37,9 @@ export function TransactionTable({ transactions }: { transactions: Transaction[]
                   <div className="flex items-center gap-3">
                     <TransactionIcon type={tx.type} />
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-foreground">{tx.counterparty.name}</p>
+                      <p className="truncate font-semibold text-foreground">
+                        {tx.counterparty.name}
+                      </p>
                       <p className="truncate text-xs text-muted-foreground">
                         {tx.description ?? tx.counterparty.identifier}
                       </p>
@@ -54,7 +56,9 @@ export function TransactionTable({ transactions }: { transactions: Transaction[]
                     {tx.reference}
                   </Link>
                 </td>
-                <td className="px-4 py-3.5 text-muted-foreground">{TRANSACTION_TYPE_LABEL[tx.type]}</td>
+                <td className="px-4 py-3.5 text-muted-foreground">
+                  {TRANSACTION_TYPE_LABEL[tx.type]}
+                </td>
                 <td className="px-4 py-3.5 whitespace-nowrap text-muted-foreground tabular">
                   {formatDateTime(tx.createdAt)}
                 </td>
@@ -82,7 +86,9 @@ export function TransactionTable({ transactions }: { transactions: Transaction[]
               <TransactionIcon type={tx.type} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="truncate text-sm font-semibold text-foreground">{tx.counterparty.name}</p>
+                  <p className="truncate text-sm font-semibold text-foreground">
+                    {tx.counterparty.name}
+                  </p>
                   <TransactionAmount transaction={tx} className="text-sm" />
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">

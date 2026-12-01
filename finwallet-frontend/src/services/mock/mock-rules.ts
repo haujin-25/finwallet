@@ -37,9 +37,15 @@ export function decideTransferOutcome(input: {
   return { status: "COMPLETED", failureReason: null };
 }
 
-export function decideDepositOutcome(input: { amount: MinorUnits; method: PaymentMethod }): Outcome {
+export function decideDepositOutcome(input: {
+  amount: MinorUnits;
+  method: PaymentMethod;
+}): Outcome {
   if (input.method === "DEBIT_CARD" && input.amount > DEBIT_CARD_LIMIT) {
-    return { status: "FAILED", failureReason: "Declined by simulated card issuer: daily limit exceeded" };
+    return {
+      status: "FAILED",
+      failureReason: "Declined by simulated card issuer: daily limit exceeded",
+    };
   }
   if (input.method === "BANK_TRANSFER") return { status: "PENDING", failureReason: null };
   return { status: "COMPLETED", failureReason: null };

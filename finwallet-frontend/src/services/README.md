@@ -4,7 +4,7 @@ All data access goes through `services/api/*.service.ts`. UI code never imports 
 
 ## Authentication
 
-For local development, set `VITE_USE_MOCK_API=false` and `FINWALLET_API_BASE_URL=http://localhost:8080/api` in the ignored `.env.local` file and restart Vite. In production, set `VITE_USE_MOCK_API=false` at build time and `FINWALLET_API_BASE_URL` in the TanStack Start server environment. The server URL defaults to `http://localhost:8080/api`. Rebuild when changing the Vite flag for production. Serve production over HTTPS so the browser sends the Secure session cookie.
+Live requests use the server-only `FINWALLET_API_BASE_URL`. Production requires an explicitly configured HTTPS upstream at runtime. For Compose and native setup, see the [frontend configuration guide](../../README.md#4-configure-tests-ci-and-production).
 
 | Spring endpoint              | Request                                | Success                                          |
 | ---------------------------- | -------------------------------------- | ------------------------------------------------ |
@@ -12,7 +12,7 @@ For local development, set `VITE_USE_MOCK_API=false` and `FINWALLET_API_BASE_URL
 | POST /api/auth/login         | JSON `{ email, password }`             | 200 with `{ accessToken, tokenType, expiresIn }` |
 | GET /api/users/email/{email} | Bearer JWT and URL-encoded JWT subject | 200 with `{ id, email, fullName, status }`       |
 
-Registration creates the account and prompts the user to sign in. TanStack Start handles login on the server and stores the JWT in an HttpOnly, SameSite=Lax cookie that expires with the JWT and uses Secure in production. Session reads validate the token through Spring. The existing Start CSRF middleware protects the server functions. Logout clears the cookie. Spring exposes no refresh, revocation, or password reset endpoint, so an expired session requires another login and logout cannot revoke a previously copied JWT.
+Registration creates the account and prompts the user to sign in. TanStack Start holds Spring credentials server-side and issues an HttpOnly opaque cookie. It renews expired access credentials through Spring and calls Spring logout to revoke the refresh family. See the [live session lifecycle](../../README.md#live-session-lifecycle) for cookie, retry and deployment details.
 
 Spring auth failures return plain text for controller errors and JSON for security filter errors. Duplicate registration returns 409, invalid credentials return 401, and suspended or closed accounts return 403.
 
@@ -31,14 +31,9 @@ by the backend (or the mock backend in `mock/mock-rules.ts`), never in component
 
 Before submitting, the browser saves the reviewed fields and UUID in tab-scoped session storage under the signed-in account. An interrupted transfer can be retried with identical details after navigating away, reloading or signing in again in the same tab. The browser keeps the saved request until a receipt arrives or the initial request receives a definitive rejection that does not require signing in again. Session storage is scoped to the original tab. The API exposes account transfer history but has no lookup by idempotency key, so the client uses a matching POST replay to recover a receipt. A confirmed receipt triggers a wallet refetch.
 
-## Transfer history
+## Wallet activity
 
-Live `/transactions` reads Spring's `GET /api/transfers/me` through a Start server
-function. The request sends zero-based `page` and `size`; Spring uses the
-authenticated principal to select the wallet. The route caches pages per account
-and successful transfers invalidate those pages. The UI uses Spring's transfer and
-reversal rows, total counts, and `hasNext`. The demo filters and transaction details
-are available in demo mode.
+Live `/transactions` reads Spring's `GET /api/wallets/me/activity` through a Start server function. Requests send a zero-based page, page size, and optional operation type or transfer direction filter. Spring scopes the response to the bearer principal. The page contains transfers, reversals, deposits, withdrawals and refunds, with `hasNext` for pagination. The BFF checks the session version and the client caches by account, session version, page, and filter. Confirmed transfers invalidate the relevant activity and wallet data.
 
 ## Legacy endpoint assumptions for later phases
 

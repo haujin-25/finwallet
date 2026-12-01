@@ -1,4 +1,4 @@
-import type { CurrencyCode, IsoDateString, MinorUnits } from "./api";
+import type { CurrencyCode, IsoDateString, LiveMinorUnits, MinorUnits } from "./api";
 import type { Counterparty, TransactionStatus } from "./transaction";
 
 /** POST /transfers/quote (proposed endpoint): fee and recipient lookup before confirming */
@@ -47,7 +47,7 @@ export interface Transfer {
 /** POST /api/transfers, with amounts represented in integer sen. */
 export interface SpringTransferRequest {
   recipientEmail: string;
-  amount: MinorUnits;
+  amount: LiveMinorUnits;
   description: string | null;
   idempotencyKey: string;
 }
@@ -56,7 +56,7 @@ export interface SpringTransferReceipt {
   transferReference: string;
   senderWalletId: number;
   recipientWalletId: number;
-  amount: MinorUnits;
+  amount: LiveMinorUnits;
   currency: CurrencyCode;
   status: "COMPLETED";
   description: string | null;

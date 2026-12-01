@@ -1,5 +1,10 @@
 import { env } from "@/config/env";
-import type { ChangePasswordRequest, NotificationPreferences, UpdateProfileRequest, User } from "@/types";
+import type {
+  ChangePasswordRequest,
+  NotificationPreferences,
+  UpdateProfileRequest,
+  User,
+} from "@/types";
 import { mockAuth } from "../mock/mock-auth";
 import { apiClient } from "./client";
 
@@ -9,7 +14,9 @@ export const userService = {
   },
 
   changePassword(req: ChangePasswordRequest): Promise<void> {
-    return env.useMockApi ? mockAuth.changePassword(req) : apiClient.post<void>("/users/me/password", req);
+    return env.useMockApi
+      ? mockAuth.changePassword(req)
+      : apiClient.post<void>("/users/me/password", req);
   },
 
   getNotificationPreferences(): Promise<NotificationPreferences> {

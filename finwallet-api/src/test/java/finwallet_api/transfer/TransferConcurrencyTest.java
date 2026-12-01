@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -68,6 +69,9 @@ class TransferConcurrencyTest {
     @Autowired
     private JwtService jwtService;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     private User userA;
     private User userB;
     private User userC;
@@ -95,6 +99,7 @@ class TransferConcurrencyTest {
 
     @AfterEach
     void tearDown() {
+        jdbc.update("DELETE FROM audit_events WHERE actor_user_id IN (?, ?)", userA.getId(), userB.getId());
         // Delete in FK dependency order: ledger_entries → transfers → wallets → users
         ledgerEntryRepository.deleteAll(
                 ledgerEntryRepository.findAll().stream()
@@ -158,6 +163,10 @@ class TransferConcurrencyTest {
         }
         String reference = JsonPath.read(original, "$.transferReference");
         assertThat(ownedTransfers()).extracting(Transfer::getReference).containsExactly(reference);
+        assertThat(jdbc.queryForList("""
+                SELECT resource_id FROM audit_events
+                WHERE event_type = 'TRANSFER' AND actor_user_id = ? AND outcome = 'SUCCESS'
+                """, String.class, userA.getId())).containsExactly(reference);
         assertBalancesAndLedger(1, 0L, 50000L, 50000L);
     }
 

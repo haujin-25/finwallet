@@ -20,9 +20,15 @@ export const Route = createFileRoute("/_authenticated/transactions/$id")({
   head: () => ({
     meta: [
       { title: "Transaction details — FinWallet" },
-      { name: "description", content: "Reference, amount, status and counterparty for a FinWallet transaction." },
+      {
+        name: "description",
+        content: "Reference, amount, status and counterparty for a FinWallet transaction.",
+      },
       { property: "og:title", content: "Transaction details — FinWallet" },
-      { property: "og:description", content: "Reference, amount, status and counterparty for a FinWallet transaction." },
+      {
+        property: "og:description",
+        content: "Reference, amount, status and counterparty for a FinWallet transaction.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },
@@ -39,7 +45,10 @@ export const Route = createFileRoute("/_authenticated/transactions/$id")({
   pendingComponent: PageSkeleton,
   errorComponent: RouteError,
   notFoundComponent: () => (
-    <RouteNotFound title="Transaction not found" description="It may belong to another account or no longer exist." />
+    <RouteNotFound
+      title="Transaction not found"
+      description="It may belong to another account or no longer exist."
+    />
   ),
   component: TransactionDetailPage,
 });
@@ -53,7 +62,8 @@ const STATUS_NOTE = {
 function TransactionDetailPage() {
   const { id } = Route.useParams();
   const { data: tx } = useSuspenseQuery(transactionQuery(id));
-  const counterpartyLabel = tx.type === "DEPOSIT" ? "Source" : tx.direction === "DEBIT" ? "Recipient" : "Sender";
+  const counterpartyLabel =
+    tx.type === "DEPOSIT" ? "Source" : tx.direction === "DEBIT" ? "Recipient" : "Sender";
 
   return (
     <div className="mx-auto max-w-2xl space-y-6 animate-rise">
@@ -99,11 +109,18 @@ function TransactionDetailPage() {
             value={
               <span className="block">
                 <span className="block">{tx.counterparty.name}</span>
-                <span className="block text-xs font-normal text-muted-foreground">{tx.counterparty.identifier}</span>
+                <span className="block text-xs font-normal text-muted-foreground">
+                  {tx.counterparty.identifier}
+                </span>
               </span>
             }
           />
-          {tx.paymentMethod && <DetailRow label="Payment method" value={`${PAYMENT_METHOD_LABEL[tx.paymentMethod]} (simulated)`} />}
+          {tx.paymentMethod && (
+            <DetailRow
+              label="Payment method"
+              value={`${PAYMENT_METHOD_LABEL[tx.paymentMethod]} (simulated)`}
+            />
+          )}
           {tx.description && <DetailRow label="Description" value={tx.description} />}
           <DetailRow label="Date & time" value={formatDateTime(tx.createdAt)} />
           {tx.completedAt && <DetailRow label="Completed" value={formatDateTime(tx.completedAt)} />}

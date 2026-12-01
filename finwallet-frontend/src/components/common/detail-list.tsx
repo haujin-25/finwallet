@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export function DetailList({ children, className }: { children: ReactNode; className?: string  | undefined}) {
+export function DetailList({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string | undefined;
+}) {
   return <dl className={cn("divide-y divide-border", className)}>{children}</dl>;
 }
 

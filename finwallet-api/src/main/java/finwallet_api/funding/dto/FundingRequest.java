@@ -1,5 +1,6 @@
 package finwallet_api.funding.dto;
 
+import finwallet_api.common.money.MinorUnitJson;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -27,15 +28,13 @@ public record FundingRequest(
                             && !field.equals("description"))) {
                 return context.reportInputMismatch(this, "Invalid funding request fields");
             }
-            JsonNode amount = body.path("amount");
+            Long amount = MinorUnitJson.readAmount(body.path("amount"), context);
             JsonNode key = body.path("idempotencyKey");
             JsonNode description = body.path("description");
-            if ((!amount.isMissingNode() && !amount.isNull() &&
-                    (!amount.isIntegralNumber() || !amount.canConvertToLong()))
-                    || !isOptionalString(key) || !isOptionalString(description)) {
+            if (!isOptionalString(key) || !isOptionalString(description)) {
                 return context.reportInputMismatch(this, "Invalid funding request types");
             }
-            return new FundingRequest(amount.isIntegralNumber() ? amount.asLong() : null,
+            return new FundingRequest(amount,
                     key.isString() ? key.asString() : null, description.isString() ? description.asString() : null);
         }
 

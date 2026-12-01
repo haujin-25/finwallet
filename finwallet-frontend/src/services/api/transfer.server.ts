@@ -1,7 +1,9 @@
 import { setResponseHeader } from "@tanstack/react-start/server";
+import { positiveSen } from "./monetary-contract";
 import { z } from "zod";
 import type { SpringTransferReceipt, SpringTransferResult } from "@/types";
-import { getSessionToken, readSubject } from "./auth-session.server";
+import { authenticatedSession } from "./auth-session.server";
+import { withSession } from "./session-store.server";
 import { spring } from "./spring-client.server";
 import { springTransferRequest } from "./transfer-contract";
 
@@ -10,7 +12,7 @@ const transferReceipt: z.ZodType<SpringTransferReceipt> = z.object({
   transferReference: z.string().min(1),
   senderWalletId: positiveInteger,
   recipientWalletId: positiveInteger,
-  amount: positiveInteger,
+  amount: positiveSen,
   currency: z.literal("MYR"),
   status: z.literal("COMPLETED"),
   description: z.string().nullable(),
@@ -19,6 +21,7 @@ const transferReceipt: z.ZodType<SpringTransferReceipt> = z.object({
 
 const submission = z.object({
   accountEmail: z.string().email().max(255),
+  sessionVersion: z.string().uuid(),
   request: springTransferRequest,
 });
 
@@ -33,11 +36,11 @@ export async function sendTransfer(input: unknown): Promise<SpringTransferResult
     };
   }
 
-  const token = getSessionToken();
-  const { request, accountEmail } = parsed.data;
+  const { request, accountEmail, sessionVersion } = parsed.data;
+  const session = authenticatedSession(sessionVersion);
   // This comparison prevents a stale tab from posting under a newly signed-in account.
   // Spring authenticates the token and chooses the sender.
-  if (!token || readSubject(token) !== accountEmail) {
+  if (!session || session.credentials.email !== accountEmail) {
     return {
       outcome: "rejected",
       status: 401,
@@ -45,7 +48,9 @@ export async function sendTransfer(input: unknown): Promise<SpringTransferResult
     };
   }
 
-  const result = await spring("/transfers", transferReceipt, request, token, 201);
+  const result = await withSession(session, false, ({ accessToken }) =>
+    spring("/transfers", transferReceipt, request, accessToken, 201),
+  );
   if (
     result.ok &&
     result.data.amount === request.amount &&

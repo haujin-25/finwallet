@@ -29,13 +29,19 @@ export const mockWallet = {
     const db = getDb();
     const wallet = requireWallet(db, requireUser(db).id);
     const since = Date.now() - days * 24 * 60 * 60 * 1000;
-    const recent = walletTransactions(db, wallet.id).filter((tx) => new Date(tx.createdAt).getTime() >= since);
+    const recent = walletTransactions(db, wallet.id).filter(
+      (tx) => new Date(tx.createdAt).getTime() >= since,
+    );
     const completed = recent.filter((tx) => tx.status === "COMPLETED");
     return {
       periodDays: days,
       currency: "MYR",
-      moneyIn: completed.filter((tx) => tx.direction === "CREDIT").reduce((sum, tx) => sum + tx.amount, 0),
-      moneyOut: completed.filter((tx) => tx.direction === "DEBIT").reduce((sum, tx) => sum + tx.totalAmount, 0),
+      moneyIn: completed
+        .filter((tx) => tx.direction === "CREDIT")
+        .reduce((sum, tx) => sum + tx.amount, 0),
+      moneyOut: completed
+        .filter((tx) => tx.direction === "DEBIT")
+        .reduce((sum, tx) => sum + tx.totalAmount, 0),
       completedCount: completed.length,
       pendingCount: recent.filter((tx) => tx.status === "PENDING").length,
       failedCount: recent.filter((tx) => tx.status === "FAILED").length,

@@ -12,11 +12,38 @@ export function useCurrentUser() {
   return user;
 }
 
+const sessionChannel = "finwallet-session";
+let tabId: string | undefined;
+
+function currentTabId() {
+  return (tabId ??= crypto.randomUUID());
+}
+
+export function subscribeToSessionChanges(onChange: () => void): (() => void) | undefined {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(sessionChannel);
+  const ownId = currentTabId();
+  channel.onmessage = ({ data }) => {
+    if (typeof data === "string" && data !== ownId) onChange();
+  };
+  return () => channel.close();
+}
+
+function announceSessionChange() {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(sessionChannel);
+  channel.postMessage(currentTabId());
+  channel.close();
+}
+
 export function useLogin() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (req: LoginRequest) => authService.login(req),
-    onSuccess: () => queryClient.clear(),
+    onSuccess: () => {
+      queryClient.clear();
+      announceSessionChange();
+    },
   });
 }
 
@@ -40,12 +67,16 @@ export function useLogout() {
   return async () => {
     await queryClient.cancelQueries();
     try {
-      await authService.logout();
+      const result = await authService.logout();
+      if (result.backendRevocationConfirmed === false) {
+        toast.warning("Signed out here. FinWallet could not confirm backend session revocation.");
+      }
     } catch (error) {
       toast.error(getErrorMessage(error));
       return;
     }
     queryClient.clear();
+    announceSessionChange();
     await navigate({ to: "/login", replace: true });
   };
 }

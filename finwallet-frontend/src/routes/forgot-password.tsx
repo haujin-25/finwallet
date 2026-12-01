@@ -17,7 +17,10 @@ export const Route = createFileRoute("/forgot-password")({
       { title: "Reset your password — FinWallet" },
       { name: "description", content: "Request a password reset link for your FinWallet account." },
       { property: "og:title", content: "Reset your password — FinWallet" },
-      { property: "og:description", content: "Request a password reset link for your FinWallet account." },
+      {
+        property: "og:description",
+        content: "Request a password reset link for your FinWallet account.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -27,7 +30,10 @@ export const Route = createFileRoute("/forgot-password")({
 
 function ForgotPasswordPage() {
   const forgot = useForgotPassword();
-  const form = useForm<{ email: string }>({ resolver: zodResolver(forgotPasswordSchema), defaultValues: { email: "" } });
+  const form = useForm<{ email: string }>({
+    resolver: zodResolver(forgotPasswordSchema),
+    defaultValues: { email: "" },
+  });
   const { errors } = form.formState;
 
   if (forgot.isSuccess) {
@@ -36,8 +42,9 @@ function ForgotPasswordPage() {
         <div className="flex items-start gap-3 rounded-xl bg-success-soft p-4">
           <MailCheck className="mt-0.5 size-5 shrink-0 text-success" />
           <p className="text-sm text-foreground">
-            We've sent instructions to <span className="font-semibold">{forgot.variables?.email}</span>. In this
-            prototype no email is actually sent.
+            We've sent instructions to{" "}
+            <span className="font-semibold">{forgot.variables?.email}</span>. In this prototype no
+            email is actually sent.
           </p>
         </div>
         <Button asChild variant="outline" size="lg" className="mt-6 w-full">
@@ -50,13 +57,26 @@ function ForgotPasswordPage() {
   }
 
   return (
-    <AuthLayout title="Forgot your password?" subtitle="Enter your email and we'll send you a link to reset it.">
+    <AuthLayout
+      title="Forgot your password?"
+      subtitle="Enter your email and we'll send you a link to reset it."
+    >
       <form onSubmit={form.handleSubmit((v) => forgot.mutate(v))} className="space-y-5" noValidate>
         <FormField id="email" label="Email" error={errors.email?.message}>
-          <Input id="email" type="email" autoComplete="email" placeholder="you@example.com" aria-invalid={!!errors.email} {...form.register("email")} />
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            aria-invalid={!!errors.email}
+            {...form.register("email")}
+          />
         </FormField>
         {forgot.isError && (
-          <p className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive" role="alert">
+          <p
+            className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive"
+            role="alert"
+          >
             {getErrorMessage(forgot.error)}
           </p>
         )}
@@ -65,7 +85,10 @@ function ForgotPasswordPage() {
           Send reset link
         </Button>
       </form>
-      <Link to="/login" className="mt-8 inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline">
+      <Link
+        to="/login"
+        className="mt-8 inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+      >
         <ArrowLeft className="size-4" /> Back to sign in
       </Link>
     </AuthLayout>

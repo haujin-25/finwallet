@@ -1,5 +1,6 @@
 package finwallet_api.transfer;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.GlobalExceptionHandler;
 import finwallet_api.common.security.UserPrincipal;
 import finwallet_api.transfer.controller.TransferController;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 class TransferControllerValidationTest {
 
@@ -41,8 +43,8 @@ class TransferControllerValidationTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new TransferController(service))
-                .setControllerAdvice(new GlobalExceptionHandler())
+        mvc = MockMvcBuilders.standaloneSetup(new TransferController(service, mock(AuditService.class)))
+                .setControllerAdvice(new GlobalExceptionHandler(mock(AuditService.class)))
                 .build();
     }
 
@@ -84,7 +86,10 @@ class TransferControllerValidationTest {
                 Arguments.of(payload("1e2", "null"), INVALID_JSON),
                 Arguments.of(payload("\"1\"", "null"), INVALID_JSON),
                 Arguments.of(payload("true", "null"), INVALID_JSON),
+                Arguments.of(payload("9007199254740992", "null"), INVALID_JSON),
                 Arguments.of(payload("9223372036854775808", "null"), INVALID_JSON),
+                Arguments.of(payload("\"9223372036854775808\"", "null"), INVALID_JSON),
+                Arguments.of(payload("\"09007199254740992\"", "null"), INVALID_JSON),
                 Arguments.of(payload("1", "12"), INVALID_JSON),
                 Arguments.of(payload("1", "{}"), INVALID_JSON),
                 Arguments.of(payload("1", "\"\\u0000\""), "description:"),
@@ -110,9 +115,10 @@ class TransferControllerValidationTest {
         mvc.perform(post("/api/transfers").principal(principal)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(("""
-                                {"recipientEmail":"%s","amount":%d,"idempotencyKey":"%s"%s}
+                                {"recipientEmail":"%s","amount":"%d","idempotencyKey":"%s"%s}
                                 """).formatted(EMAIL, Long.MAX_VALUE, key, jsonField)))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.amount").value("9223372036854775807"));
         verify(service).transfer(1L, new TransferRequest(EMAIL, Long.MAX_VALUE, description, key));
     }
 

@@ -1,3 +1,4 @@
+import type { LiveMinorUnits } from "@/types";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, UserRound } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -22,7 +23,7 @@ export function TransferForm({
   live = false,
 }: {
   defaultValues: TransferFormValues;
-  availableBalance: number;
+  availableBalance: LiveMinorUnits;
   live?: boolean;
   pending: boolean;
   serverError?: { field: "recipient" | "amount" | "root"; message: string } | null;

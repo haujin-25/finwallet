@@ -1,5 +1,7 @@
 package finwallet_api.admin;
 
+import finwallet_api.audit.service.AuditService;
+import finwallet_api.auth.ratelimit.AuthRateLimiter;
 import finwallet_api.admin.controller.WalletAdministrationController;
 import finwallet_api.admin.dto.AdminAuditLog.Action;
 import finwallet_api.admin.dto.AdminAuditLog.Outcome;
@@ -205,6 +207,8 @@ class WalletAdministrationSecurityTest {
         @Bean JwtService jwtService() { return new JwtService(SECRET, 900); }
         @Bean UserRepository users() { return mock(UserRepository.class); }
         @Bean WalletRepository wallets() { return mock(WalletRepository.class); }
+        @Bean AuthRateLimiter rateLimiter() { return mock(AuthRateLimiter.class); }
+        @Bean AuditService events() { return mock(AuditService.class); }
         @Bean AdminAuditRepository audit() { return mock(AdminAuditRepository.class); }
         @Bean TransferRiskRepository riskAlerts() { return mock(TransferRiskRepository.class); }
         @Bean LedgerReconciliationService reconciliation() { return mock(LedgerReconciliationService.class); }

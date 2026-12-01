@@ -7,10 +7,26 @@ import { getErrorMessage } from "@/services";
 import type { NotificationPreferences } from "@/types";
 
 const OPTIONS: { key: keyof NotificationPreferences; title: string; description: string }[] = [
-  { key: "transactionAlerts", title: "Transaction alerts", description: "Every deposit, transfer in and transfer out." },
-  { key: "loginAlerts", title: "New sign-in alerts", description: "When your account is accessed from a new device." },
-  { key: "monthlyStatements", title: "Monthly statements", description: "A summary of your wallet at the start of each month." },
-  { key: "productUpdates", title: "Product updates", description: "New features and occasional tips." },
+  {
+    key: "transactionAlerts",
+    title: "Transaction alerts",
+    description: "Every deposit, transfer in and transfer out.",
+  },
+  {
+    key: "loginAlerts",
+    title: "New sign-in alerts",
+    description: "When your account is accessed from a new device.",
+  },
+  {
+    key: "monthlyStatements",
+    title: "Monthly statements",
+    description: "A summary of your wallet at the start of each month.",
+  },
+  {
+    key: "productUpdates",
+    title: "Product updates",
+    description: "New features and occasional tips.",
+  },
 ];
 
 export function NotificationSettings() {

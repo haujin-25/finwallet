@@ -1,7 +1,7 @@
 #!/bin/sh
 # Disable inherited tracing before any credential handling.
 set +x
-exec python3 - "$@" <<'PY'
+exec python3 - "$0" "$@" <<'PY'
 import argparse
 import getpass
 import hashlib
@@ -9,11 +9,14 @@ import http.client
 import json
 import os
 import re
+import ssl
 import sys
+import time
 import uuid
 import warnings
+from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 def fail(message):
@@ -25,7 +28,7 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
-opener = build_opener(ProxyHandler({}), NoRedirects())
+script = Path(sys.argv.pop(1)).resolve()
 
 
 def request(path, *, body=None, headers=None):
@@ -42,7 +45,11 @@ def request(path, *, body=None, headers=None):
                 return error.code, error.read()
             except (OSError, http.client.HTTPException):
                 return error.code, b""
-    except (URLError, OSError, http.client.HTTPException):
+    except URLError as error:
+        if isinstance(error.reason, ssl.SSLCertVerificationError):
+            fail("HTTPS certificate verification failed. Re-export the running backend public certificate using docker compose cp backend:/trust/backend.pem target/compose-backend.pem.")
+        return None, b""
+    except (OSError, http.client.HTTPException):
         return None, b""
 
 
@@ -74,13 +81,26 @@ parser.add_argument("amount", help="amount in MYR, for example 100 or 10.50")
 parser.add_argument("--retry", metavar="KEY", help="resume the exact deposit printed by a previous run")
 args = parser.parse_args()
 
-base = os.environ.get("FINWALLET_DEV_API_URL", "")
-url = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})", base)
-if not url or int(url[1]) > 65535:
-    fail("Set FINWALLET_DEV_API_URL to a local URL such as http://127.0.0.1:8080 (no /api suffix).")
+certificate = Path(os.environ.get("FINWALLET_DEV_CA_CERT") or
+                   script.parents[1] / "target" / "compose-backend.pem")
 token = os.environ.get("FINWALLET_DEV_FUNDING_TOKEN", "")
-if len(token) < 32 or not re.fullmatch(r"[\x21-\x7e]+", token):
+base = os.environ.get("FINWALLET_DEV_API_URL") or "https://127.0.0.1:8443"
+url = re.fullmatch(r"(https?)://127\.0\.0\.1:([1-9][0-9]{0,4})", base)
+if not url or int(url[2]) > 65535:
+    fail("Use a loopback URL such as https://127.0.0.1:8443 or http://127.0.0.1:8080 (no /api suffix).")
+gateway = url[1] == "https"
+handlers = [ProxyHandler({}), NoRedirects()]
+if gateway:
+    try:
+        context = ssl.create_default_context(cafile=str(certificate))
+    except OSError:
+        fail(f"Cannot load the backend public certificate at {certificate}. From finwallet-api, run "
+             "mkdir -p target and docker compose cp backend:/trust/backend.pem target/compose-backend.pem, "
+             "or set FINWALLET_DEV_CA_CERT to the exported certificate.")
+    handlers.append(HTTPSHandler(context=context))
+elif len(token) < 32 or not re.fullmatch(r"[\x21-\x7e]+", token):
     fail("Set FINWALLET_DEV_FUNDING_TOKEN to your local backend token. Use at least 32 printable characters without spaces.")
+opener = build_opener(*handlers)
 email = args.email.strip().lower()
 if len(email) > 255 or not re.fullmatch(r"[^\s@]+@[^\s@]+", email):
     fail("Enter the registered user's email address.")
@@ -98,12 +118,13 @@ if args.retry and not re.fullmatch(r"dev-fund-[0-9a-f]{32}-" + fingerprint, args
     fail("Retry key does not match this backend, account, amount, or deposit description.")
 key = args.retry or f"dev-fund-{uuid.uuid4().hex}-{fingerprint}"
 
-dev_headers = {"X-Dev-Funding-Token": token}
-# An invalid outcome must be rejected by the enabled controller before settlement is called.
-status, body = request("/dev/funding/preflight/settle", body={"outcome": "INVALID"}, headers=dev_headers)
-if status != 400 or not body.startswith(b"outcome:"):
-    fail(f"Development settlement preflight failed ({'connection error' if status is None else f'HTTP {status}'}). "
-         "Check the loopback URL, local/test profile, enabled flag and development token.")
+if not gateway:
+    dev_headers = {"X-Dev-Funding-Token": token}
+    # An invalid outcome must be rejected before the native controller calls settlement.
+    status, body = request("/dev/funding/preflight/settle", body={"outcome": "INVALID"}, headers=dev_headers)
+    if status != 400 or not body.startswith(b"outcome:"):
+        fail(f"Development settlement preflight failed ({'connection error' if status is None else f'HTTP {status}'}). "
+             "Check the loopback URL, local/test profile, enabled flag and development token.")
 
 try:
     with warnings.catch_warnings():
@@ -123,23 +144,39 @@ customer_headers = {"Authorization": f"Bearer {jwt}"}
 print(f"Deposit key: {key}", flush=True)
 print(f"If interrupted, rerun the same command with --retry {key}.", flush=True)
 deposit = response_json("Deposit", 201, "/deposits", headers=customer_headers,
-                        body={"amount": sen, "idempotencyKey": key, "description": description})
+                        body={"amount": sen if sen <= 2**53 - 1 else str(sen), "idempotencyKey": key, "description": description})
 reference = deposit.get("reference")
 if not isinstance(reference, str) or not re.fullmatch(r"DEP-[A-Za-z0-9-]+", reference):
     fail("Deposit: invalid reference in backend response. Resume with the same retry key.")
 print(f"Deposit reference: {reference}", flush=True)
-settled = response_json("Settlement", 200, f"/dev/funding/{reference}/settle",
-                         headers=dev_headers, body={"outcome": "SUCCESS"})
+if gateway:
+    settled = deposit
+    deadline = time.monotonic() + 45
+    while settled.get("status") == "PENDING" and time.monotonic() < deadline:
+        time.sleep(1)
+        settled = response_json("Deposit status", 200, f"/funding/{reference}", headers=customer_headers)
+        if settled.get("reference") != reference:
+            fail("Deposit status: unexpected reference. Resume with the same retry key.")
+    if settled.get("status") == "PENDING":
+        fail("Settlement: still pending at the simulator. Resume with the same retry key.")
+    if settled.get("status") == "FAILED":
+        fail("Settlement status: FAILED. The simulator did not fund the wallet.")
+else:
+    settled = response_json("Settlement", 200, f"/dev/funding/{reference}/settle",
+                            headers=dev_headers, body={"outcome": "SUCCESS"})
 if settled.get("reference") != reference or settled.get("status") != "COMPLETED":
     fail("Settlement: the backend did not confirm completion. Resume with the same retry key.")
 print("Settlement status: COMPLETED", flush=True)
 
 wallet = response_json("Wallet balance", 200, "/wallets/me", headers=customer_headers)
-if wallet.get("currency") != "MYR" or any(
-    type(wallet.get(field)) is not int or wallet[field] < 0 for field in ("balance", "availableBalance")
-):
+if wallet.get("currency") != "MYR":
     fail("Wallet balance: invalid MYR balance response.")
 for label, field in (("Wallet balance", "balance"), ("Available balance", "availableBalance")):
-    ringgit, cents = divmod(wallet[field], 100)
-    print(f"{label}: RM{ringgit:,}.{cents:02} ({wallet[field]} sen)")
+    value = wallet.get(field)
+    if type(value) is str and re.fullmatch(r"[1-9][0-9]{15,18}", value) and 2**53 - 1 < int(value) <= 2**63 - 1:
+        value = int(value)
+    elif type(value) is not int or not 0 <= value <= 2**53 - 1:
+        fail("Wallet balance: invalid MYR balance response.")
+    ringgit, cents = divmod(value, 100)
+    print(f"{label}: RM{ringgit:,}.{cents:02} ({value} sen)")
 PY

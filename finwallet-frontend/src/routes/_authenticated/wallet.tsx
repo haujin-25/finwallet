@@ -23,7 +23,10 @@ export const Route = createFileRoute("/_authenticated/wallet")({
       { title: "My Wallet — FinWallet" },
       { name: "description", content: "Wallet balance, wallet ID, status and recent activity." },
       { property: "og:title", content: "My Wallet — FinWallet" },
-      { property: "og:description", content: "Wallet balance, wallet ID, status and recent activity." },
+      {
+        property: "og:description",
+        content: "Wallet balance, wallet ID, status and recent activity.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -49,7 +52,10 @@ function WalletPage() {
 
   return (
     <div className="space-y-6 animate-rise">
-      <PageHeader title="My Wallet" description="Your ringgit wallet and everything moving through it." />
+      <PageHeader
+        title="My Wallet"
+        description="Your ringgit wallet and everything moving through it."
+      />
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="lg:col-span-3">
@@ -70,11 +76,19 @@ function WalletPage() {
             />
             <DetailRow
               label="Status"
-              value={<Badge variant={wallet.status === "ACTIVE" ? "success" : "danger"}>{WALLET_STATUS_LABEL[wallet.status]}</Badge>}
+              value={
+                <Badge variant={wallet.status === "ACTIVE" ? "success" : "danger"}>
+                  {WALLET_STATUS_LABEL[wallet.status]}
+                </Badge>
+              }
             />
             <DetailRow label="Currency" value="Malaysian Ringgit (MYR)" />
             <DetailRow label="Ledger balance" value={formatMoney(wallet.balance)} />
-            <DetailRow label="Available balance" value={formatMoney(wallet.availableBalance)} emphasis />
+            <DetailRow
+              label="Available balance"
+              value={formatMoney(wallet.availableBalance)}
+              emphasis
+            />
             {held > 0 && <DetailRow label="On hold (pending)" value={formatMoney(held)} />}
             <DetailRow label="Opened" value={formatDate(wallet.createdAt)} />
             <DetailRow label="Last activity" value={formatDateTime(wallet.updatedAt)} />
@@ -85,8 +99,8 @@ function WalletPage() {
       <div className="flex items-start gap-3 rounded-xl bg-muted px-4 py-3 text-sm text-muted-foreground">
         <Lock className="mt-0.5 size-4 shrink-0" />
         <p>
-          Your balance is calculated from your transaction history and can't be edited. To change it, make a deposit or a
-          transfer.
+          Your balance is calculated from your transaction history and can't be edited. To change
+          it, make a deposit or a transfer.
         </p>
       </div>
 
@@ -102,7 +116,11 @@ function WalletPage() {
           </Button>
         </div>
         {recent.data.length === 0 ? (
-          <EmptyState icon={Receipt} title="No activity yet" description="Deposits and transfers will show up here." />
+          <EmptyState
+            icon={Receipt}
+            title="No activity yet"
+            description="Deposits and transfers will show up here."
+          />
         ) : (
           <div className="border-t">
             <TransactionTable transactions={recent.data} />

@@ -51,7 +51,8 @@ export const Route = createFileRoute("/_authenticated/transfer")({
 
 function LiveTransferPage() {
   const user = useCurrentUser();
-  return <LiveTransfer key={user.id} user={user} />;
+  if (!("sessionVersion" in user)) return null;
+  return <LiveTransfer key={user.sessionVersion} user={user} />;
 }
 
 function TransferPage() {

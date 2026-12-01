@@ -56,26 +56,69 @@ function RegisterPage() {
     ),
   );
 
-  const rootError = register.isError && !(register.error instanceof ApiError && register.error.status === 409);
+  const rootError =
+    register.isError && !(register.error instanceof ApiError && register.error.status === 409);
 
   return (
-    <AuthLayout title="Create your account" subtitle="It takes less than a minute. No card required.">
+    <AuthLayout
+      title="Create your account"
+      subtitle="It takes less than a minute. No card required."
+    >
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
         <FormField id="fullName" label="Full name" error={errors.fullName?.message}>
-          <Input id="fullName" autoComplete="name" placeholder="As shown on your IC" aria-invalid={!!errors.fullName} {...form.register("fullName")} />
+          <Input
+            id="fullName"
+            autoComplete="name"
+            placeholder="As shown on your IC"
+            aria-invalid={!!errors.fullName}
+            {...form.register("fullName")}
+          />
         </FormField>
         <FormField id="email" label="Email" error={errors.email?.message}>
-          <Input id="email" type="email" autoComplete="email" placeholder="you@example.com" aria-invalid={!!errors.email} {...form.register("email")} />
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            aria-invalid={!!errors.email}
+            {...form.register("email")}
+          />
         </FormField>
-        <FormField id="password" label="Password" error={errors.password?.message} hint={DEMO_MODE ? "At least 8 characters, with a letter and a number." : "Use 8 to 72 characters."}>
-          <PasswordInput id="password" autoComplete="new-password" aria-invalid={!!errors.password} {...form.register("password")} />
+        <FormField
+          id="password"
+          label="Password"
+          error={errors.password?.message}
+          hint={
+            DEMO_MODE
+              ? "At least 8 characters, with a letter and a number."
+              : "Use 8 to 72 characters."
+          }
+        >
+          <PasswordInput
+            id="password"
+            autoComplete="new-password"
+            aria-invalid={!!errors.password}
+            {...form.register("password")}
+          />
         </FormField>
-        <FormField id="confirmPassword" label="Confirm password" error={errors.confirmPassword?.message}>
-          <PasswordInput id="confirmPassword" autoComplete="new-password" aria-invalid={!!errors.confirmPassword} {...form.register("confirmPassword")} />
+        <FormField
+          id="confirmPassword"
+          label="Confirm password"
+          error={errors.confirmPassword?.message}
+        >
+          <PasswordInput
+            id="confirmPassword"
+            autoComplete="new-password"
+            aria-invalid={!!errors.confirmPassword}
+            {...form.register("confirmPassword")}
+          />
         </FormField>
 
         {rootError && (
-          <p className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive" role="alert">
+          <p
+            className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive"
+            role="alert"
+          >
             {getErrorMessage(register.error)}
           </p>
         )}

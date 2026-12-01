@@ -1,13 +1,28 @@
 import { env } from "@/config/env";
-import type { Paginated, Transaction, TransactionListParams, TransferHistoryPage } from "@/types";
+import type {
+  Paginated,
+  Transaction,
+  TransactionListParams,
+  WalletActivityPage,
+  WalletActivityType,
+} from "@/types";
 import { mockTransactions } from "../mock/mock-transactions";
-import { getTransferHistory } from "./transfer-history-rpc";
+import { getWalletActivity } from "./wallet-activity-rpc";
 import { ApiError } from "./api-error";
 import { apiClient } from "./client";
 
 export const transactionService = {
-  async getTransferHistory(page: number, size: number): Promise<TransferHistoryPage> {
-    const result = await getTransferHistory({ data: { page, size } });
+  async getWalletActivity(
+    page: number,
+    size: number,
+    type: WalletActivityType | undefined,
+    sessionVersion: string,
+    signal?: AbortSignal,
+  ): Promise<WalletActivityPage> {
+    const result = await getWalletActivity({
+      data: { page, size, type, sessionVersion },
+      ...(signal && { signal }),
+    });
     if (!result.ok) throw new ApiError(result.status, result.message);
     return result.data;
   },

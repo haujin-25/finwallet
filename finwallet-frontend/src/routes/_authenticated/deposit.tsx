@@ -17,7 +17,10 @@ import { createIdempotencyKey } from "@/utils/id";
 import { formatMoney, parseAmountToMinor } from "@/utils/money";
 import type { DepositForm as DepositFormValues } from "@/utils/validation";
 
-type Step = { kind: "form" } | { kind: "confirm"; request: DepositRequest } | { kind: "result"; payment: Payment };
+type Step =
+  | { kind: "form" }
+  | { kind: "confirm"; request: DepositRequest }
+  | { kind: "result"; payment: Payment };
 
 export const Route = createFileRoute("/_authenticated/deposit")({
   head: () => ({
@@ -25,7 +28,10 @@ export const Route = createFileRoute("/_authenticated/deposit")({
       { title: "Deposit — FinWallet" },
       { name: "description", content: "Top up your FinWallet with a simulated payment method." },
       { property: "og:title", content: "Deposit — FinWallet" },
-      { property: "og:description", content: "Top up your FinWallet with a simulated payment method." },
+      {
+        property: "og:description",
+        content: "Top up your FinWallet with a simulated payment method.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -43,7 +49,10 @@ function DepositPage() {
     const amount = parseAmountToMinor(next.amount);
     if (amount === null) return;
     deposit.reset();
-    setStep({ kind: "confirm", request: { amount, method: next.method, idempotencyKey: createIdempotencyKey() } });
+    setStep({
+      kind: "confirm",
+      request: { amount, method: next.method, idempotencyKey: createIdempotencyKey() },
+    });
   };
 
   const onConfirm = () => {
@@ -59,17 +68,26 @@ function DepositPage() {
 
   if (step.kind === "result") return <DepositResult payment={step.payment} onNew={reset} />;
 
-  const method = step.kind === "confirm" ? PAYMENT_METHODS.find((m) => m.id === step.request.method) : undefined;
+  const method =
+    step.kind === "confirm" ? PAYMENT_METHODS.find((m) => m.id === step.request.method) : undefined;
 
   return (
     <div className="space-y-6 animate-rise">
-      <PageHeader title="Deposit" description="Add money to your wallet using a simulated payment method." />
+      <PageHeader
+        title="Deposit"
+        description="Add money to your wallet using a simulated payment method."
+      />
 
       <div className="grid gap-6 lg:grid-cols-5">
         <section className="rounded-2xl border bg-card p-6 shadow-card sm:p-8 lg:col-span-3">
           <div className="mb-6 flex items-center justify-between gap-4">
-            <h2 className="text-base font-bold">{step.kind === "form" ? "Deposit details" : "Confirm deposit"}</h2>
-            <StepIndicator steps={["Details", "Confirm", "Done"]} current={step.kind === "form" ? 0 : 1} />
+            <h2 className="text-base font-bold">
+              {step.kind === "form" ? "Deposit details" : "Confirm deposit"}
+            </h2>
+            <StepIndicator
+              steps={["Details", "Confirm", "Done"]}
+              current={step.kind === "form" ? 0 : 1}
+            />
           </div>
 
           {step.kind === "form" ? (
@@ -77,8 +95,12 @@ function DepositPage() {
           ) : (
             <div className="space-y-6">
               <div className="rounded-2xl bg-muted p-5 text-center">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">You're depositing</p>
-                <p className="mt-2 text-4xl font-extrabold tracking-tight tabular">{formatMoney(step.request.amount)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  You're depositing
+                </p>
+                <p className="mt-2 text-4xl font-extrabold tracking-tight tabular">
+                  {formatMoney(step.request.amount)}
+                </p>
               </div>
               <DetailList>
                 <DetailRow label="Payment method" value={`${method?.label} (simulated)`} />
@@ -86,15 +108,29 @@ function DepositPage() {
                 <DetailRow label="Deposit to" value="Your FinWallet (MYR)" />
               </DetailList>
               {deposit.isError && (
-                <p className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive" role="alert">
+                <p
+                  className="rounded-lg bg-destructive-soft px-3 py-2.5 text-sm font-medium text-destructive"
+                  role="alert"
+                >
                   {getErrorMessage(deposit.error)}
                 </p>
               )}
               <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                <Button variant="outline" size="xl" className="sm:flex-1" onClick={() => setStep({ kind: "form" })} disabled={deposit.isPending}>
+                <Button
+                  variant="outline"
+                  size="xl"
+                  className="sm:flex-1"
+                  onClick={() => setStep({ kind: "form" })}
+                  disabled={deposit.isPending}
+                >
                   Edit details
                 </Button>
-                <Button size="xl" className="sm:flex-[2]" onClick={onConfirm} disabled={deposit.isPending}>
+                <Button
+                  size="xl"
+                  className="sm:flex-[2]"
+                  onClick={onConfirm}
+                  disabled={deposit.isPending}
+                >
                   {deposit.isPending && <Loader2 className="animate-spin" />}
                   {deposit.isPending ? "Processing…" : "Confirm deposit"}
                 </Button>
@@ -105,8 +141,8 @@ function DepositPage() {
 
         <aside className="space-y-4 lg:col-span-2">
           <SimulatedNotice>
-            <span className="font-semibold">Simulated payment methods.</span> We never ask for card numbers or bank
-            logins, and no real payment gateway is connected.
+            <span className="font-semibold">Simulated payment methods.</span> We never ask for card
+            numbers or bank logins, and no real payment gateway is connected.
           </SimulatedNotice>
           {DEMO_MODE && (
             <div className="rounded-2xl border bg-card p-5 shadow-card">

@@ -1,6 +1,8 @@
 package finwallet_api.common.exception;
 
+import finwallet_api.audit.service.AuditService;
 import finwallet_api.funding.service.FundingStateConflictException;
+import jakarta.servlet.http.HttpServletRequest;
 import finwallet_api.transfer.risk.TransferLimitException;
 import jakarta.persistence.PersistenceException;
 import java.util.stream.Collectors;
@@ -17,6 +19,12 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private final AuditService audit;
+
+    public GlobalExceptionHandler(AuditService audit) {
+        this.audit = audit;
+    }
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<String> handleResourceNotFound(
@@ -83,8 +91,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<String> handleAccessDenied(
-            AccessDeniedException exception
+            AccessDeniedException exception, HttpServletRequest request
     ) {
+        audit.accessDenied(request, false);
         return ResponseEntity
                 .status(HttpStatus.FORBIDDEN)
                 .body(exception.getMessage());

@@ -1,4 +1,11 @@
-import type { NotificationPreferences, Payment, Transaction, Transfer, User, WalletStatus } from "@/types";
+import type {
+  NotificationPreferences,
+  Payment,
+  Transaction,
+  Transfer,
+  User,
+  WalletStatus,
+} from "@/types";
 import { generateId, generateReference, mockPasswordDigest, seededRandom } from "./mock-utils";
 
 export interface MockUserRecord extends User {
@@ -68,10 +75,19 @@ const OUT_NOTES = [
   "Coffee run",
   null,
 ];
-const IN_NOTES = ["Lunch payback", "Thanks for covering!", "Trip refund", "Shared Netflix", "Futsal", null];
+const IN_NOTES = [
+  "Lunch payback",
+  "Thanks for covering!",
+  "Trip refund",
+  "Shared Netflix",
+  "Futsal",
+  null,
+];
 
 export function walletNumberFor(seed: number): string {
-  const digits = String(882344102291 + seed * 7919).padStart(12, "0").slice(-12);
+  const digits = String(882344102291 + seed * 7919)
+    .padStart(12, "0")
+    .slice(-12);
   return `FW ${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8)}`;
 }
 
@@ -133,9 +149,15 @@ function buildSeed(now = new Date()): MockDb {
   let balance = 0;
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)] as T;
   const amountBetween = (minRm: number, maxRm: number) =>
-    Math.round((minRm + random() * (maxRm - minRm)) * 100 / 50) * 50;
+    Math.round(((minRm + random() * (maxRm - minRm)) * 100) / 50) * 50;
 
-  const push = (tx: Omit<MockTransactionRecord, "id" | "reference" | "currency" | "simulated" | "walletId" | "completedAt">, at: Date) => {
+  const push = (
+    tx: Omit<
+      MockTransactionRecord,
+      "id" | "reference" | "currency" | "simulated" | "walletId" | "completedAt"
+    >,
+    at: Date,
+  ) => {
     const prefix = tx.type === "DEPOSIT" ? "DEP" : "TRF";
     const record: MockTransactionRecord = {
       ...tx,
@@ -228,12 +250,18 @@ function buildSeed(now = new Date()): MockDb {
             fee: 0,
             totalAmount: amount,
             counterparty: {
-              name: method === "ONLINE_BANKING" ? "Online Banking" : method === "DEBIT_CARD" ? "Debit Card" : "Bank Transfer",
+              name:
+                method === "ONLINE_BANKING"
+                  ? "Online Banking"
+                  : method === "DEBIT_CARD"
+                    ? "Debit Card"
+                    : "Bank Transfer",
               identifier: "Simulated deposit",
             },
             description: "Wallet top-up",
             paymentMethod: method,
-            failureReason: failed && method === "DEBIT_CARD" ? "Declined by simulated card issuer" : null,
+            failureReason:
+              failed && method === "DEBIT_CARD" ? "Declined by simulated card issuer" : null,
             createdAt: "",
           },
           at,

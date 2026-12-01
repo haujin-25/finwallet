@@ -38,7 +38,9 @@ export function ProfileForm({ user }: { user: User }) {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <Avatar className="size-16">
-          <AvatarFallback className="bg-primary text-lg font-bold text-primary-foreground">{initialsOf(user.fullName)}</AvatarFallback>
+          <AvatarFallback className="bg-primary text-lg font-bold text-primary-foreground">
+            {initialsOf(user.fullName)}
+          </AvatarFallback>
         </Avatar>
         <div>
           <p className="text-lg font-bold">{user.fullName}</p>
@@ -52,10 +54,19 @@ export function ProfileForm({ user }: { user: User }) {
           <Input id="fullName" aria-invalid={!!errors.fullName} {...form.register("fullName")} />
         </FormField>
         <FormField id="phone" label="Phone number" error={errors.phone?.message}>
-          <Input id="phone" placeholder="+60 12-345 6789" aria-invalid={!!errors.phone} {...form.register("phone")} />
+          <Input
+            id="phone"
+            placeholder="+60 12-345 6789"
+            aria-invalid={!!errors.phone}
+            {...form.register("phone")}
+          />
         </FormField>
         <div className="sm:col-span-2">
-          <FormField id="email" label="Email" hint="Changing your email needs verification and isn't available in this prototype yet.">
+          <FormField
+            id="email"
+            label="Email"
+            hint="Changing your email needs verification and isn't available in this prototype yet."
+          >
             <Input id="email" value={user.email} disabled readOnly />
           </FormField>
         </div>
