@@ -64,6 +64,7 @@
     "request diagnostics drops context for detached work after completion (failed=false)",
     "request diagnostics drops context for detached work after completion (failed=true)",
     "request diagnostics keeps interleaved failures, response IDs and diagnostics isolated",
+    "request diagnostics links only a validated backend request ID on the configured response",
     "request diagnostics never inspects circular or unexpected thrown values",
     "request diagnostics returns a safe configuration failure even when the log sink throws"
   ],

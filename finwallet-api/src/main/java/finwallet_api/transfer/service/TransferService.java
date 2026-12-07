@@ -1,5 +1,6 @@
 package finwallet_api.transfer.service;
 
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.IdempotencyConflictException;
@@ -61,6 +62,7 @@ public class TransferService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransferResponse transfer(Long senderUserId, TransferRequest request) {
+        long started = System.nanoTime();
         // Resolve IDs without placing unlocked Wallet entities in the persistence context.
         Long senderWalletId = walletRepository.findIdByUserId(senderUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Sender wallet not found"));
@@ -83,6 +85,7 @@ public class TransferService {
                 throw new IdempotencyConflictException(
                         "Idempotency key already used for a different transfer");
             }
+            afterCompletion(LogEvent.transfer, Operation.post_transfer, Result.replay, started);
             return toResponse(original);
         }
 
@@ -98,6 +101,7 @@ public class TransferService {
         TransferResponse response = post(wallets, new Transfer(generateReference(), senderWalletId, recipientWalletId,
                 request.amount(), wallets.sender().getCurrency(), request.description(), request.idempotencyKey(),
                 postingTime.now()));
+        afterCompletion(LogEvent.transfer, Operation.post_transfer, Result.committed, started);
         audit.transferSucceeded(senderUserId, response.transferReference());
         return response;
     }

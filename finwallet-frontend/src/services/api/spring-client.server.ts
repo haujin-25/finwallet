@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { isReleaseRuntime, springApiUrl } from "@/config/upstream.server";
-import { reportRequestFailure } from "@/lib/request-diagnostics.server";
+import { reportRequestFailure, reportUpstreamCompletion } from "@/lib/request-diagnostics.server";
 
 import { parseSpringJson } from "./monetary-contract";
 
@@ -48,12 +48,15 @@ export type Result<T> = { ok: true; data: T } | { ok: false; status: number; mes
 
 export async function springRequest(path: string, options: RequestInit): Promise<Response | null> {
   const baseUrl = springApiUrl(process.env, isReleaseRuntime(process.env, import.meta.env.PROD));
+  const started = performance.now();
   try {
-    return await fetch(baseUrl + path, {
+    const response = await fetch(baseUrl + path, {
       ...options,
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
+    reportUpstreamCompletion(response, started);
+    return response;
   } catch {
     reportRequestFailure("spring_api", "UPSTREAM_UNREACHABLE");
     return null;

@@ -160,3 +160,5 @@ The application is intended for learning and demonstration, not production finan
 Feature 18.7A patches frontend dependencies using Bun 1.4.4 and preserves the Node 22.23.5 runtime. Use the committed lockfile with `bun install --frozen-lockfile`. [Security remediation](../finwallet-api/docs/feature-18-7a-vulnerability-remediation.md)
 
 See the [Feature 18 CI handover](../finwallet-api/docs/feature-18-8b-final-ci-cd-review.md) for clean frontend verification, browser smoke and hosted results.
+
+For production BFF request IDs, upstream diagnostic links and the safe operational log contract, see the [Feature 19.2 verification report](../finwallet-api/docs/feature-19-2-logging-and-correlation-verification.md).

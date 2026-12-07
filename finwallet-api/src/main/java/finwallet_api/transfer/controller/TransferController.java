@@ -1,5 +1,6 @@
 package finwallet_api.transfer.controller;
 
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.audit.dto.AuditEvent.Reason;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
@@ -41,11 +42,21 @@ public class TransferController {
             Authentication authentication
     ) {
         UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
+        long started = System.nanoTime();
         TransferResponse response;
         try {
             response = transferService.transfer(principal.id(), request);
         } catch (RuntimeException rejection) {
-            audit.transferRejected(principal.id(), rejectionReason(rejection));
+            Reason reason;
+            try {
+                reason = rejectionReason(rejection);
+            } catch (RuntimeException unexpected) {
+                emit(Origin.backend, LogEvent.transfer, Operation.post_transfer, Result.failed, started, null);
+                throw unexpected;
+            }
+            emit(Origin.backend, LogEvent.transfer, Operation.post_transfer,
+                    reason == Reason.IDEMPOTENCY_CONFLICT ? Result.conflict : Result.rejected, started, null);
+            audit.transferRejected(principal.id(), reason);
             throw rejection;
         }
         // Return 201 for new transfers; idempotent replays from existing DB record also return 201

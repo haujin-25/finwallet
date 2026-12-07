@@ -1,14 +1,17 @@
 """Build and verify supported FinWallet images without starting Compose services."""
 
+from collections import deque
 import argparse
 import io
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import subprocess
 import tempfile
+from time import monotonic
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
@@ -39,6 +42,87 @@ CANARIES = (
 def docker(*args, timeout=60, **kwargs):
     return subprocess.run(["docker", *args], check=True, timeout=timeout,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs).stdout
+
+
+BUILD_SIGNALS = (
+    (b"could not resolve dependencies", "Maven dependency resolution failed"),
+    (b"could not transfer artifact", "Maven artifact transfer failed"),
+    (b"compilation error", "Maven compilation failed"),
+    (b"maven-compiler-plugin", "Maven compiler plugin reported output"),
+    (b"dockerfile parse error", "Dockerfile parsing failed"),
+    (b"failed to solve", "BuildKit solver failed"),
+    (b"failed to compute cache key", "BuildKit cache key computation failed"),
+    (b"failed to resolve source metadata", "BuildKit base image metadata resolution failed"),
+    (b"no space left on device", "Build storage exhausted"),
+    (b"connection reset", "Build network connection reset"),
+    (b"i/o timeout", "Build network timeout"),
+    (b"error:", "Build emitted an error"),
+)
+
+
+def build_docker(*args, timeout, payload=None):
+    command = ["docker", "buildx", "build", "--progress=plain", *args]
+    events = deque(maxlen=80)
+    truncated = False
+    pending = b""
+    oversized = False
+    deadline = monotonic() + timeout
+
+    def classify(line):
+        nonlocal truncated
+        lower = line.lower()
+        for signal, message in BUILD_SIGNALS:
+            if signal in lower:
+                truncated |= len(events) == events.maxlen
+                events.append(message)
+                break
+
+    # The optional scratch Dockerfile is a fixed short script, never user input.
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          stdin=subprocess.PIPE if payload else subprocess.DEVNULL) as process:
+        try:
+            if payload:
+                process.stdin.write(payload)
+                process.stdin.close()
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while selector.select(max(0, deadline - monotonic())):
+                    if monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired("docker buildx build", timeout)
+                    chunk = os.read(process.stdout.fileno(), 4096)
+                    if not chunk:
+                        if pending and not oversized:
+                            classify(pending)
+                        break
+                    parts = chunk.split(b"\n")
+                    for i, part in enumerate(parts):
+                        if i:
+                            pending, oversized = b"", False
+                        if oversized or len(pending) + len(part) > 2048:
+                            pending, oversized, truncated = b"", True, True
+                        else:
+                            pending += part
+                        if i < len(parts) - 1 and not oversized:
+                            classify(pending)
+                else:
+                    raise subprocess.TimeoutExpired("docker buildx build", timeout)
+            code = process.wait(timeout=max(0, deadline - monotonic()))
+            if code:
+                raise subprocess.CalledProcessError(code, "docker buildx build")
+        except subprocess.SubprocessError as error:
+            if process.poll() is None:
+                process.kill()
+            # Never retain input fragments. Report fixed classifications, even when output
+            # includes credentials without recognizable headers or spans multiple lines.
+            error.build_diagnostics = [
+                *events,
+                *(["Diagnostic output truncated."] if truncated else []),
+                "Unclassified build output omitted.",
+            ]
+            raise
+        finally:
+            if process.poll() is None:
+                process.kill()
 
 
 def require(condition, message):
@@ -108,8 +192,8 @@ def stage_context(scratch, platform):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(MARKER)
     output = scratch / "filtered-context"
-    docker("buildx", "build", "--platform", platform, "--file", "-", "--output", f"type=local,dest={output}",
-           str(context), input=b"FROM scratch\nCOPY . /\n", timeout=120)
+    build_docker("--platform", platform, "--file", "-", "--output", f"type=local,dest={output}",
+                 str(context), payload=b"FROM scratch\nCOPY . /\n", timeout=120)
     require((output / "pom.xml").is_file() and (output / "src/main").is_dir(),
             "Required source files are missing from the filtered build context.")
     included = [path for path in CANARIES if (output / path).exists()]
@@ -210,8 +294,8 @@ def main():
                 tag = f"finwallet-ci-{run_id}:{target}"
                 tags.append(tag)
                 stage = f"{target} image build"
-                docker("buildx", "build", "--platform", args.platform, "--target", target,
-                       "--load", "--tag", tag, str(context), timeout=1200)
+                build_docker("--platform", args.platform, "--target", target,
+                             "--load", "--tag", tag, str(context), timeout=1200)
                 stage = f"{target} image verification"
                 version, size = verify_image(tag, target, args.platform)
                 record(f"{target}: {args.platform}, Java {version}, UID:GID 10001:10001, {size} bytes; verified.")
@@ -227,11 +311,8 @@ def main():
         if isinstance(error, ValueError) and not isinstance(error, (UnicodeError, json.JSONDecodeError)):
             detail = str(error)
         record(f"Failed stage: {stage} ({detail}).")
-        if (isinstance(error, subprocess.SubprocessError) and getattr(error, "output", None)
-                and os.environ.get("CI_KEEP_LOCAL_LOGS") == "1" and os.environ.get("GITHUB_ACTIONS") != "true"):
-            with tempfile.NamedTemporaryFile(prefix="finwallet-docker-", suffix=".log", delete=False) as log:
-                log.write(error.output)
-                print(f"Private diagnostic log: {log.name}")
+        for message in getattr(error, "build_diagnostics", ()):
+            record(message)
         return 1
     finally:
         for tag in tags:

@@ -115,6 +115,8 @@ jobs:
         run: |
           bash finwallet-api/scripts/ci/install-trivy.sh "$RUNNER_TEMP/finwallet-tools"
           echo "$RUNNER_TEMP/finwallet-tools" >> "$GITHUB_PATH"
+      - name: Verify bounded Docker failure evidence
+        run: python3 -B -m unittest discover -s finwallet-api/scripts/ci -p container_images_test.py
       - name: Build, inspect and scan Linux AMD64 images
         env:
           CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-containers

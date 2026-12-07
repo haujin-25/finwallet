@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -341,6 +342,36 @@ def verify_topology(stack, report):
     return history_before, schema_query
 
 
+def verify_correlation(stack, bff_log):
+    def records(text, service, event):
+        for line in text.splitlines():
+            if " | " in line:
+                line = line.split(" | ", 1)[1].lstrip()
+            if not line.startswith("{"):
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict) and item.get("service") == service and item.get("event") == event:
+                yield item
+
+    def ids(items, field):
+        return {value for item in items if isinstance(value := item.get(field), str)
+                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value)}
+
+    backend = stack.call("logs", "--no-color", "--no-log-prefix", "--tail", "500", "backend")
+    gateway = stack.call("logs", "--no-color", "--no-log-prefix", "--tail", "500", "gateway")
+    backend_ids = ids(records(backend, "finwallet-backend", "http_completed"), "requestId")
+    require(backend_ids & ids(records(bff_log.read_text(), "finwallet-bff", "upstream_completed"),
+                              "downstreamRequestId"), "No BFF-to-backend request link found.")
+    require(ids(records(backend, "finwallet-backend", "gateway_request"), "correlationId")
+            & ids(records(gateway, "finwallet-gateway", "http_completed"), "correlationId"),
+            "No authenticated backend-to-gateway correlation found.")
+    require(backend_ids & ids(records(gateway, "finwallet-gateway", "gateway_callback"), "downstreamRequestId"),
+            "No signed callback response link found.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact", required=True, type=Path)
@@ -450,6 +481,10 @@ def main():
             """) == "1", "Browser logout did not revoke its backend refresh family.")
             report("Browser transfer posted to real wallets: 675/325 sen, two balanced journals and one revoked "
                    f"refresh family in {time.monotonic() - started:.1f}s.")
+
+            stage = "cross-service request correlation"
+            verify_correlation(stack, work / "bff.log")
+            report("Verified BFF response links, authenticated gateway correlation and signed callback response links.")
 
             stage = "restart, migration rerun and reconciliation"
             for name in ("backend-migrate", "gateway-migrate"):

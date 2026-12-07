@@ -27,6 +27,10 @@ describe("browser diagnostics", () => {
         operation: "route_boundary",
         code: "RENDER_FAILED",
         timestamp: expect.any(String),
+        level: "WARN",
+        service: "finwallet-browser",
+        outcome: "failed",
+        errorCategory: "RENDER_FAILED",
       });
     }
   });

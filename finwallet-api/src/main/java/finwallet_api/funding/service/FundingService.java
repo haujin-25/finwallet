@@ -1,5 +1,7 @@
 package finwallet_api.funding.service;
 
+import static finwallet_api.common.observability.OperationalLog.*;
+
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.IdempotencyConflictException;
 import finwallet_api.common.exception.InactiveWalletException;
@@ -49,6 +51,7 @@ public class FundingService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public FundingResponse request(Long userId, FundingType type, FundingRequest request) {
+        long started = System.nanoTime();
         Long walletId = walletId(userId);
         Wallet wallet = wallets.findByIdWithLock(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Wallet not found"));
@@ -61,6 +64,7 @@ public class FundingService {
                     || !Objects.equals(original.getDescription(), request.description())) {
                 throw new IdempotencyConflictException("Idempotency key already used for a different funding request");
             }
+            afterCompletion(LogEvent.funding, Operation.create_funding, Result.replay, started);
             return FundingResponse.from(original);
         }
 
@@ -88,6 +92,7 @@ public class FundingService {
             wallet.reserve(request.amount());
             wallet.setUpdatedAt(now);
         }
+        afterCompletion(LogEvent.funding, Operation.create_funding, Result.committed, started);
         return FundingResponse.from(operations.save(operation));
     }
 

@@ -1,5 +1,7 @@
 package finwallet_api.funding.gateway;
 
+import finwallet_api.common.observability.OperationalLog;
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.funding.entity.FundingType;
 import finwallet_api.funding.provider.PaymentProvider;
 import finwallet_gateway.protocol.GatewayProtocol;
@@ -86,7 +88,7 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
         var request = request(endpoint).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(GatewayProtocol.JSON.writeValueAsBytes(payment))).build();
         try {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            var response = send(request, Operation.dispatch);
             if (response.statusCode() != 202 || response.body().length > GatewayProtocol.MAX_BODY) {
                 return false;
             }
@@ -104,7 +106,7 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     SignedMessage retrieve(String transactionReference) {
         var request = request(payments.resolve("/payments/" + transactionReference)).GET().build();
         try {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            var response = send(request, Operation.retrieve);
             if (response.statusCode() == 204 || response.statusCode() == 404) {
                 return null;
             }
@@ -122,8 +124,26 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     }
 
     private HttpRequest.Builder request(URI destination) {
-        return HttpRequest.newBuilder(destination).timeout(Duration.ofSeconds(3))
+        var request = HttpRequest.newBuilder(destination).timeout(Duration.ofSeconds(3))
                 .header("Authorization", "Bearer " + settings.apiSecret());
+        String correlation = correlationId();
+        if (valid(correlation)) request.header(OperationalLog.CORRELATION_HEADER, correlation);
+        return request;
+    }
+
+    private HttpResponse<byte[]> send(HttpRequest request, Operation operation)
+            throws IOException, InterruptedException {
+        long start = System.nanoTime();
+        try {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            emit(Origin.backend, LogEvent.gateway_request, operation, httpOutcome(response.statusCode()),
+                    start, response.statusCode());
+            return response;
+        } catch (IOException | InterruptedException failure) {
+            emit(Origin.backend, LogEvent.gateway_request, operation,
+                    failure instanceof InterruptedException ? Result.interrupted : Result.unavailable, start, null);
+            throw failure;
+        }
     }
 
     private static ResponseStatusException gatewayUnavailable() {

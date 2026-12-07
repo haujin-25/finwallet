@@ -9,7 +9,19 @@ type ServerCode =
   | "UPSTREAM_SERVER_ERROR"
   | "UPSTREAM_INVALID_RESPONSE";
 
+type RequestLink = {
+  requestId: string;
+  durationMs: number;
+  status?: number;
+};
+
 export type Diagnostic =
+  | (RequestLink & {
+      event: "upstream_completed";
+      operation: "spring_api";
+      downstreamRequestId?: string;
+    })
+  | (RequestLink & { event: "request_completed"; operation: "frontend_request" })
   | { event: "browser_error"; operation: "route_boundary"; code: "RENDER_FAILED" }
   | {
       event: "request_error";
@@ -26,18 +38,32 @@ export function writeDiagnostic(
   sink: (line: string) => void = (line) => console.error(line),
 ): void {
   try {
-    const { event, operation, code } = diagnostic;
-    const fields =
-      event === "request_error"
-        ? {
-            requestId: diagnostic.requestId,
-            durationMs: diagnostic.durationMs,
-            status: diagnostic.status,
-          }
-        : {};
-    sink(
-      JSON.stringify({ event, operation, code, timestamp: new Date().toISOString(), ...fields }),
-    );
+    const { event, operation } = diagnostic;
+    const status = "status" in diagnostic ? diagnostic.status : undefined;
+    const fields = {
+      timestamp: new Date().toISOString(),
+      level: event.endsWith("_error") || (status ?? 0) >= 500 ? "WARN" : "INFO",
+      service: event === "browser_error" ? "finwallet-browser" : "finwallet-bff",
+      event,
+      operation,
+      outcome:
+        event.endsWith("_error") || (status ?? 0) >= 500
+          ? "failed"
+          : (status ?? 0) >= 400
+            ? "rejected"
+            : "completed",
+      ...("code" in diagnostic && { code: diagnostic.code, errorCategory: diagnostic.code }),
+      ...("requestId" in diagnostic && {
+        requestId: diagnostic.requestId,
+        correlationId: diagnostic.requestId,
+        durationMs: diagnostic.durationMs,
+        status,
+      }),
+      ...(event === "upstream_completed" && {
+        downstreamRequestId: diagnostic.downstreamRequestId,
+      }),
+    };
+    sink(JSON.stringify(fields));
   } catch {
     // A broken log sink must not interfere with a response or a React error boundary.
   }

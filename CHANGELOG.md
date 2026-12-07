@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added allowlisted operational JSON events, per-hop request correlation and transaction-aware financial outcome diagnostics.
+- Added bounded sanitized Docker build-failure evidence and mandatory correlation checks for deployment smoke.
+
 ### Fixed
 
 - Clear the reported frontend dependency advisories with targeted Vite, Vitest and transitive updates. Record the remaining PostgreSQL and Redis image release blockers.

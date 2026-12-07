@@ -1,11 +1,10 @@
 package finwallet_api.funding.gateway;
 
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.funding.service.FundingSettlementService;
 import finwallet_gateway.protocol.GatewayProtocol;
 import finwallet_gateway.protocol.GatewayProtocol.Payment;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -20,7 +19,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnProperty(name = "finwallet.gateway.enabled", havingValue = "true")
 public class GatewayDispatch {
 
-    private static final Logger log = LoggerFactory.getLogger(GatewayDispatch.class);
     private static final String ELIGIBLE = """
             f.provider_id = 'HTTP_SIMULATOR' AND f.status = 'PENDING'
             AND f.gateway_acknowledged_at IS NULL AND f.gateway_attempts < 6
@@ -59,11 +57,14 @@ public class GatewayDispatch {
                 (row, index) -> new Candidate(new Payment(row.getString(1), row.getString(2), row.getLong(3),
                         row.getString(4), row.getString(5), row.getString(6), row.getString(2), row.getString(8)), row.getString(7)));
         for (Candidate candidate : due) {
-            try {
-                dispatch(candidate);
-            } catch (RuntimeException failure) {
-                log.warn("Gateway dispatch could not process {} ({})", candidate.payment().instructionReference(),
-                        failure.getClass().getSimpleName());
+            long started = System.nanoTime();
+            try (var context = scope(null, null)) {
+                try {
+                    dispatch(candidate);
+                    emit(Origin.backend, LogEvent.scheduled_job, Operation.gateway_dispatch, Result.completed, started, null);
+                } catch (RuntimeException failure) {
+                    emit(Origin.backend, LogEvent.scheduled_job, Operation.gateway_dispatch, Result.failed, started, null);
+                }
             }
         }
     }

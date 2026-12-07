@@ -1,4 +1,9 @@
 {
+  "finwallet_api.common.observability.OperationalLogTest": {
+    "reportsCommitRollbackAndReplayOnlyAfterTransactionCompletion": 1,
+    "restoresNestedContextAndDoesNotShareItWithAsyncWork": 1,
+    "serializesOnlyAllowedFieldsAndIsolatesSinkFailure": 1
+  },
   "finwallet_api.admin.WalletAdministrationIntegrationTest": {
     "administratorReconciliationUsesReadOnlySnapshotAndHasNoFinancialControls": 1,
     "auditFailureRollsBackBothFlushedStatusAndAuditInsert": 1,
@@ -133,6 +138,7 @@
     "requiresTheDevTokenAndALoopbackConnection": 1
   },
   "finwallet_api.funding.gateway.ExternalGatewayIntegrationTest": {
+    "trustsCorrelationOnlyOnAuthenticatedGatewayRequests": 1,
     "concurrentCustomerRequestsSerializeTheCapAndIdempotentRetries": 1,
     "concurrentSignedRedeliveryPostsOnlyOneJournalPair": 1,
     "contradictoryRefundEvidenceCannotUndoPosting": 1,

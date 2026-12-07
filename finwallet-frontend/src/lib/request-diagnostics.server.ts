@@ -55,6 +55,26 @@ export function reportRequestFailure(
   );
 }
 
+export function reportUpstreamCompletion(response: Response, started: number): void {
+  const context = requestContext.getStore();
+  if (!context || context.closed) return;
+  const upstreamId = response.headers.get("x-request-id");
+  writeDiagnostic(
+    {
+      event: "upstream_completed",
+      operation: "spring_api",
+      requestId: context.id,
+      ...(upstreamId?.length === 36 &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(upstreamId) && {
+          downstreamRequestId: upstreamId,
+        }),
+      durationMs: Math.round(performance.now() - started),
+      status: response.status,
+    },
+    diagnosticSink,
+  );
+}
+
 export function errorResponse(status = 500, requestId?: string): Response {
   const headers = new Headers({
     "content-type": "text/html; charset=utf-8",
@@ -84,7 +104,31 @@ export function handleRequest(
       }
 
       const response = await handler();
-      if (response.status < 500) return response;
+      if (response.status < 500) {
+        writeDiagnostic(
+          {
+            event: "request_completed",
+            operation: "frontend_request",
+            requestId: context.id,
+            durationMs: Math.round(performance.now() - context.startedAt),
+            status: response.status,
+          },
+          diagnosticSink,
+        );
+        try {
+          response.headers.set("x-request-id", context.id);
+          return response;
+        } catch {
+          // Fetch and redirect responses can carry immutable headers.
+          const headers = new Headers(response.headers);
+          headers.set("x-request-id", context.id);
+          return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers,
+          });
+        }
+      }
 
       reportRequestFailure("frontend_request", "SERVER_RESPONSE_FAILED", response.status);
       void response.body?.cancel().catch(() => undefined);

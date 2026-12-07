@@ -93,6 +93,28 @@ class ExternalGatewayIntegrationTest {
         admin = account("ROLE_ADMIN");
     }
 
+    @Test
+    void trustsCorrelationOnlyOnAuthenticatedGatewayRequests() throws Exception {
+        String correlation = UUID.randomUUID().toString();
+        for (String credential : new String[]{API, "synthetic-invalid"}) {
+            var response = send(HttpRequest.newBuilder(gateway("/payments/missing"))
+                    .header("Authorization", "Bearer " + credential)
+                    .header("X-Correlation-ID", correlation).GET().build());
+            String requestId = response.headers().firstValue("X-Request-ID").orElseThrow();
+            assertThat(requestId).isNotEqualTo(correlation);
+            assertThat(response.statusCode()).isEqualTo(credential.equals(API) ? 204 : 401);
+            assertThat(response.headers().firstValue("X-Correlation-ID").orElseThrow())
+                    .isEqualTo(credential.equals(API) ? correlation : requestId);
+        }
+        var external = send(HttpRequest.newBuilder(backend("/api/wallet"))
+                .header("X-Request-ID", correlation).header("X-Correlation-ID", correlation).GET().build());
+        assertThat(external.headers().firstValue("X-Request-ID")).isPresent()
+                .hasValueSatisfying(id -> {
+                    assertThat(id).isNotEqualTo(correlation);
+                    assertThat(external.headers().firstValue("X-Correlation-ID")).contains(id);
+                });
+    }
+
     @AfterEach
     void cleanup() {
         if (gateway != null) {

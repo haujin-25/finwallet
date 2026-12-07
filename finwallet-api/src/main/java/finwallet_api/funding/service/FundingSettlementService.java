@@ -1,5 +1,6 @@
 package finwallet_api.funding.service;
 
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.ResourceNotFoundException;
@@ -81,6 +82,7 @@ public class FundingSettlementService {
     }
 
     private FundingResponse verifyAndSettle(String reference, Evidence evidence, boolean simulation) {
+        long started = System.nanoTime();
         FundingOperation original = operations.findByReference(reference)
                 .orElseThrow(() -> new ResourceNotFoundException("Funding operation not found"));
         Instruction instruction = instruction(original);
@@ -91,18 +93,27 @@ public class FundingSettlementService {
 
         Confirmation confirmation = provider.verify(instruction, evidence);
         if (simulation && confirmation != null && confirmation.verification() == Verification.UNAVAILABLE) {
-            return writeTransaction.execute(status -> simulateTimeout(original, instruction));
+            FundingResponse response = writeTransaction.execute(status -> simulateTimeout(original, instruction));
+            emit(Origin.backend, LogEvent.settlement, Operation.settle, Result.unresolved, started, null);
+            return response;
         }
         if (!matches(instruction, confirmation)) {
+            emit(Origin.backend, LogEvent.provider_verification, Operation.verify, Result.rejected, started, null);
             throw new FundingStateConflictException("Provider evidence could not be verified against the instruction");
         }
 
-        FundingResponse response = writeTransaction.execute(status ->
-                applyConfirmation(original, instruction, confirmation, simulation));
+        FundingResponse response;
+        try {
+            response = writeTransaction.execute(status -> applyConfirmation(original, instruction, confirmation, simulation));
+        } catch (RuntimeException failure) {
+            emit(Origin.backend, LogEvent.settlement, Operation.settle, Result.failed, started, null);
+            throw failure;
+        }
         if (response == null) {
             // Commit the verified conflict receipt before reporting the conflict.
             throw new FundingStateConflictException("Provider event conflicts with the funding operation");
         }
+        emit(Origin.backend, LogEvent.settlement, Operation.settle, Result.completed, started, null);
         return response;
     }
 
