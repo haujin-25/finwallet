@@ -87,6 +87,7 @@ class RuntimePrivilegesIntegrationTest {
         denied("INSERT INTO users (role) SELECT 'ROLE_ADMIN' WHERE false");
         denied("DELETE FROM flyway_schema_history WHERE false");
         denied("CREATE TABLE public.unexpected_runtime_table (id bigint)");
+        denied("ALTER TABLE wallets ADD COLUMN unexpected_runtime_column bigint");
     }
 
     private void register(String email) throws Exception {

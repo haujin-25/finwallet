@@ -1,0 +1,239 @@
+{
+  "finwallet_api.admin.WalletAdministrationIntegrationTest": {
+    "administratorReconciliationUsesReadOnlySnapshotAndHasNoFinancialControls": 1,
+    "auditFailureRollsBackBothFlushedStatusAndAuditInsert": 1,
+    "databaseRoleWinsOverVerifiedClaimsAndRevocationWorksWithSameToken": 1,
+    "freezeAndFinancialWritesHonorTheSameRowLock": 4,
+    "freezeAndUnfreezeAreIdempotentPreserveHoldsAndAuditEverySuccessfulCall": 1,
+    "frozenWalletBlocksNewMoneyMovementButDispatchedFundingCanSettle": 1,
+    "invalidWalletIdsStatesAndReasonsAreRejectedWithoutAnAuditRow": 1,
+    "methodAuthorizationProtectsDirectServiceCalls": 1,
+    "namespaceRejectsAnonymousAndOrdinaryUsers": 1,
+    "registrationAlwaysPersistsUserRoleAndIgnoresPrivilegeAssignments": 1
+  },
+  "finwallet_api.admin.WalletAdministrationSecurityTest": {
+    "authorizationUsesDatabaseRoleOnEveryRequestEvenWithAClaimedRole": 1,
+    "methodSecurityAlsoRejectsOrdinaryDirectServiceCalls": 1,
+    "rejectsTokenWhenSignedIdentityDoesNotMatchCurrentAccount": 1,
+    "riskAlertsRequireAdminAndPaginateWithoutCustomerDetails": 1,
+    "successfulCallsAuditTrustedPrincipalAndRepeatsDoNotChangeBalances": 1,
+    "validatesAdminInputsOnAuthenticatedRequests": 1
+  },
+  "finwallet_api.audit.AuditEventIntegrationTest": {
+    "auditRetrievalDenialsAreAuditedAndPaginationIsBounded": 1,
+    "businessRejectionCommitsAuditAndLeavesBalancesIntact": 1,
+    "freezeAndUnfreezeAuditOnlyAppliedChangesAndKeepExistingRecords": 1,
+    "loginEventSurvivesAccountDeletion": 1,
+    "rollingBackPostingAlsoRollsBackItsVisibleAuditRow": 1,
+    "successfulAndFailedLoginPersistWithSafeMetadata": 1,
+    "successfulTransferIsAuditedOnceAcrossRetries": 1
+  },
+  "finwallet_api.auth.AuthIntegrationTest": {
+    "rejectsClosedAccountWith403": 1,
+    "rejectsIncorrectPasswordWith401": 1,
+    "rejectsMissingEmail": 1,
+    "rejectsMissingPassword": 1,
+    "rejectsNonExistentUserWith401": 1,
+    "rejectsSuspendedAccountWith403": 1,
+    "successfulLoginReturnsAccessTokenAndTokenType": 1
+  },
+  "finwallet_api.auth.PasswordRecoveryIntegrationTest": {
+    "concurrentUseOfTheSameTokenCommitsOnlyOneReset": 1,
+    "existingUnknownAndSuspendedReturnSameResponseAndOnlyActiveReceivesMail": 1,
+    "expiredAndMalformedTokensShareTheSameResponseAndCleanupRespectsRetention": 1,
+    "passwordPolicyChecksCharactersAndBcryptByteLengthBeforeConsumingToken": 1,
+    "redisThrottlesAccountAndIpWithoutChangingForgotResponse": 1,
+    "resetIpThrottlingDoesNotConsumeAnEligibleToken": 1,
+    "resetReplacesBcryptPasswordRevokesEveryDeviceAndInvalidatesOtherLinks": 1
+  },
+  "finwallet_api.auth.RefreshSessionIntegrationTest": {
+    "concurrentRefreshHasOneWinnerAndCommitsReplayRevocation": 1,
+    "cookieEndpointsRejectCsrfAndCrossOriginWithoutRevokingOrRotating": 1,
+    "crossOriginLoginCannotReplaceTheBrowserSession": 1,
+    "loginReturnsLegacyJsonAndStoresOnlySha256InASevenDaySession": 1,
+    "logoutClearsCookieOnceRevokesEvenWhileSuspendedAndLeavesOtherDevicesIntact": 1,
+    "rejectsExpiredMissingAndInactiveCredentialsAndPurgesOnlyPastRetention": 1,
+    "rotatesAndThenReplayRevokesOnlyTheMatchingDevice": 1
+  },
+  "finwallet_api.auth.ratelimit.AuthRateLimitIntegrationTest": {
+    "concurrentHttpLoginsCannotExceedTheAccountFailureBudget": 1,
+    "ipLimitCountsRequestsAcrossEmailsAndIgnoresSpoofedHeaders": 1,
+    "luaCountersRecoverAfterTtlAndUseOneSharedBudgetAcrossIndependentClients": 1,
+    "onlyCredentialFailuresCountAndUnknownEmailsUseTheSameResponses": 1,
+    "pairLimitCountsSuccessfulLoginsButDoesNotBlockAnotherIp": 1,
+    "redisTimeoutUsesLocalLimitsAndRecoversWithoutAffectingWalletReads": 1,
+    "registrationAliasesShareAnIpBudgetAndRejectionCreatesNoAccount": 1,
+    "trustedProxyUsesRightmostUntrustedHopAndRefreshDenialKeepsCookieUsable": 1
+  },
+  "finwallet_api.common.security.SecurityIntegrationTest": {
+    "productionCannotReserveWithdrawalFundsWithoutASettlementPath": 1,
+    "profileLookupReturnsTheSame404ForAnotherCustomerAndAnUnknownEmail": 1,
+    "protectedEndpointAllowsValidJwt": 1,
+    "protectedEndpointRejectsExpiredJwtWith401": 1,
+    "protectedEndpointRejectsMissingAuthorizationHeaderWith401": 1,
+    "protectedEndpointRejectsTamperedJwtWith401": 1,
+    "registrationEndpointRemainsPubliclyAccessible": 1
+  },
+  "finwallet_api.database.MigrationUpgradeIntegrationTest": {
+    "upgradesBackendFundingInstructionFromVersion17": 1,
+    "upgradesGatewayOutboxFromVersion1": 1
+  },
+  "finwallet_api.database.RuntimePrivilegesIntegrationTest": {
+    "runtimeCanRegisterAuthenticatePostTransferAndReadHistory": 1,
+    "runtimeCannotRewriteAppendOnlyHistoryOrAssignAdministrativeRoles": 1
+  },
+  "finwallet_api.funding.FundingControllerTest": {
+    "rejectsInvalidInputBeforeCallingFundingService": 23,
+    "withdrawalTakesOwnerFromPrincipalAndReturnsPendingResponse": 1
+  },
+  "finwallet_api.funding.FundingIntegrationTest": {
+    "activityShowsAllOperationTypesAndReconciliationIncludesFundingAndHolds": 1,
+    "concurrentDepositConfirmationReturnsOneResult": 1,
+    "concurrentDevRequestsCreditOnlyOnce": 1,
+    "concurrentWithdrawalsCannotOverReserveAndCompetingResultsCannotBothWin": 1,
+    "customerJwtAloneCannotSettleADeposit": 1,
+    "databaseGuardsProviderEventAndJournalUniquenessAndReconciliationDetectsMissingLeg": 1,
+    "depositConfirmsOnceAndPersistsProviderReferencesAndBalancedEntries": 1,
+    "depositRequestIsUncreditedAndScopedToAuthenticatedWallet": 1,
+    "devEndpointCanFailADepositWithoutPostingEntries": 1,
+    "devEndpointSettlesAndReplaysWithoutCreditingTwice": 1,
+    "exactWireAmountsAndConcurrentCreditsAtStorageBoundaryPreserveTheLedger": 1,
+    "failedDepositIsUncreditedAndCannotLaterSucceed": 1,
+    "failedPayoutReleasesTheHoldWithoutJournalEntries": 1,
+    "failureAfterJournalInsertRollsBackWalletStateAndBothEntries": 2,
+    "payoutTimeoutKeepsHoldAndSuccessDebitsExactlyOnce": 1,
+    "reconciliationDetectsIncorrectSystemEntriesAndMissingHolds": 1,
+    "reconciliationReportsNonCompletedFundingEntriesWithoutCountingTheirAmounts": 2,
+    "registeredUsersCanSettleRm100AndReplayAnRm1050Transfer": 1
+  },
+  "finwallet_api.funding.ProviderConfirmationIntegrationTest": {
+    "concurrentDuplicateEvidencePostsOnceAndReusedIdCannotChangeItsMeaning": 1,
+    "forgedFailureCannotReleaseAReservedWithdrawal": 1,
+    "lateSuccessResolvesUnknownAndOutOfOrderEvidenceCannotUndoIt": 1,
+    "providerEvidenceCannotImplicitlyDispatchOrSettleAnUndispatchedWithdrawal": 1,
+    "rollbackRemovesReceiptAndFinancialEffectsAndAllowsRedelivery": 1,
+    "settlementRejectsAnInstructionThatChangesWhileVerificationIsInProgress": 1,
+    "verificationCanRunWhileWalletIsLockedElsewhereButCannotRunInsideCallerTransaction": 1,
+    "verifiedEvidenceStillMustMatchItsOriginalInstruction": 6
+  },
+  "finwallet_api.funding.WithdrawalLifecycleIntegrationTest": {
+    "cancellationAndSimulatedSettlementCannotBothWin": 1,
+    "cancellationIsOwnerScopedAndIdempotent": 1,
+    "expiredUndispatchedHoldIsReleasedOnceEvenWhileFrozenAndCannotSettle": 1,
+    "freezeBeforeDispatchPausesAnEligibleWithdrawalAndUnfreezeDoesNotDispatchIt": 1,
+    "processingDeadlineEscalatesWithoutReleasingAndLateEvidenceSettlesFrozenWallet": 1,
+    "workerRetriesALockedWalletAndKeepsTheHoldWhenAuditPersistenceFails": 1
+  },
+  "finwallet_api.funding.dev.DevFundingSecurityTest": {
+    "enabledFlagCannotRegisterTheEndpointWithNonDevelopmentProfiles": 5,
+    "enabledFlagNeedsAnExplicitDevelopmentProfile": 1,
+    "localProfileAloneDoesNotEnableTheEndpoint": 1,
+    "localProfileAndEnabledFlagRequireIndependentDeploymentGuards": 3,
+    "missingTokenConfigurationFailsClosed": 1,
+    "requiresTheDevTokenAndALoopbackConnection": 1
+  },
+  "finwallet_api.funding.gateway.ExternalGatewayIntegrationTest": {
+    "concurrentCustomerRequestsSerializeTheCapAndIdempotentRetries": 1,
+    "concurrentSignedRedeliveryPostsOnlyOneJournalPair": 1,
+    "contradictoryRefundEvidenceCannotUndoPosting": 1,
+    "definitiveFailureReleasesWithdrawalOnlyOnce": 1,
+    "definitiveRefundFailureFreesBothHoldAndRefundCapacity": 1,
+    "delayedConfirmationCanSettleAnUnknownWithdrawalWithoutAnotherDispatch": 1,
+    "duplicateInitiationAndDeliveryCreateOnePaymentAndOneBalancedPosting": 1,
+    "fullDepositRefundAppendsCompensationAndDeduplicatesSignedDelivery": 1,
+    "gatewayRetriesAfterFinWalletRollsBackSettlement": 1,
+    "multiplePartialRefundsAreCappedAcrossBothPendingAndCompletedAmounts": 1,
+    "payoutReturnIsAnAdminCreditAndPreservesOriginalWithdrawalEntries": 1,
+    "refundAndTransferCannotBothSpendTheSameAvailableBalance": 1,
+    "refundRespectsAvailableFundsFreezeAndStrictMinorUnits": 1,
+    "refundRollbackRetainsReservationAndCanRetryTheSameEvidence": 1,
+    "signedBodyMustBeFreshWellFormedAndMatchTheInstruction": 1,
+    "simulatorCanDeliverOlderOrContradictoryEvents": 2,
+    "timeoutRetainsHoldAndReconciliationCanRecoverASeparateMissedWebhook": 1,
+    "uncertainRefundKeepsTheReservationAndLateSuccessCanSettle": 1
+  },
+  "finwallet_api.reconciliation.LedgerReconciliationIntegrationTest": {
+    "balanceAggregationKeepsTotalsBeyondLongRangeExact": 1,
+    "detectsMissingLedgerEntry": 2,
+    "detectsWrongWalletAmountCurrencyAndCorruptedBalance": 1,
+    "reportsFailedTransferEntriesWithoutCountingThemAsPosted": 1,
+    "unrecordedFundingIsReportedInsteadOfInferredAsOpeningBalance": 1,
+    "usesTheSameSnapshotWhenATransferCommitsBetweenQueries": 1,
+    "validRoundTripReconcilesOnceTemporaryFixtureFundingIsRemoved": 1,
+    "zeroOpeningWalletsAndZeroTransfersReconcile": 1
+  },
+  "finwallet_api.transfer.TransferConcurrencyTest": {
+    "concurrentIdenticalRequestsReplayOneTransferEvenAfterFundsAreSpent": 1,
+    "concurrentSameKeyWithDifferentDescriptionsReturnsConflict": 1,
+    "concurrentTransfersFromSameSenderCannotOverspend": 1,
+    "oppositeDirectionTransfersCompleteWithoutDeadlock": 1
+  },
+  "finwallet_api.transfer.TransferControllerValidationTest": {
+    "acceptsOptionalDescriptionAndBoundaryValues": 4,
+    "doesNotExposePersistenceErrors": 1,
+    "rejectsInvalidRequestsBeforeCallingService": 30
+  },
+  "finwallet_api.transfer.TransferHistoryIntegrationTest": {
+    "emptyHistoryHasNoResultsEvenWithSomeoneElsesWalletId": 1,
+    "filtersDirectionAndUsesInclusiveFromAndExclusiveTo": 1,
+    "invalidParametersReturn400": 9,
+    "invalidRangeReturns400AndInternalReconciliationHasNoHttpRoute": 1,
+    "paginatesTiesByDescendingId": 1,
+    "returnsOnlyOwnersTransfersAndSafeCounterpartyFields": 1,
+    "unauthenticatedRequestReturns401": 1
+  },
+  "finwallet_api.transfer.TransferIntegrationTest": {
+    "balancesRollBackOnError": 1,
+    "bothLedgerEntriesShareSameTransferId": 1,
+    "completedTransferCreatesCorrectLedgerPairAndReconcilesBalances": 1,
+    "idempotencyKeyReuseWithDifferentDetailsReturns409": 1,
+    "idempotentReplayReturnsSameTransferReference": 1,
+    "inactiveRecipientWalletReturns409": 1,
+    "insufficientFundsReturns422": 1,
+    "invalidRequestsLeaveTransfersLedgerAndBalancesUntouched": 1,
+    "ledgerEntryAmountsEqual": 1,
+    "missingIdempotencyKeyReturns400": 1,
+    "missingRecipientEmailReturns400": 1,
+    "negativeAmountReturns400": 1,
+    "postgresRejectsInvalidLedgerEntries": 6,
+    "recipientBalanceIsCreditedAfterTransfer": 1,
+    "selfTransferReturns400": 1,
+    "senderBalanceIsDeductedAfterTransfer": 1,
+    "successfulTransferReturns201": 1,
+    "unauthenticatedRequestReturns401": 1,
+    "unknownRecipientReturns404": 1,
+    "zeroAmountReturns400": 1
+  },
+  "finwallet_api.transfer.TransferReversalIntegrationTest": {
+    "concurrentReversalsAndOppositeTransferFinishWithOneReversal": 1,
+    "enforcesWalletStatusOriginalCurrencyAndOverflow": 1,
+    "fullReversalRestoresBalancesAndPreservesOriginalHistory": 1,
+    "reconciliationDetectsInvalidReversalRelationship": 1,
+    "rejectsMissingFailedAndReversalReferences": 1,
+    "retryAfterDiscardedResponseReplaysOriginalAndPublicReversalIsUnavailable": 1,
+    "reversalFailsWhenRecipientHasSpentFundsAndCanBeRetriedAfterTheyReturn": 1,
+    "rollsBackTransferRecordBothBalancesAndFirstLedgerEntryOnDatabaseFailure": 2,
+    "uniqueOriginalConstraintRejectsSecondReversal": 1
+  },
+  "finwallet_api.transfer.risk.TransferPolicyIntegrationTest": {
+    "alertPersistenceFailureRollsBackTheTransferAndItsFinancialEffects": 1,
+    "concurrentRequestsWithDifferentRecipientsCannotExceedDailyAmount": 1,
+    "concurrentTransfersCannotSpendThePendingWithdrawalReserve": 1,
+    "enforcesDailyCountWithoutCountingIncomingFailedOrPendingFundingOperations": 1,
+    "enforcesExactPerTransferAndDailyAmountAndUsesTheSameInstantAtMidnight": 1,
+    "keepsReservationsAndWritesDistinctRiskRulesOncePerPosting": 1,
+    "reversalsDoNotRefundQuotaOrConsumeTheReversingWalletsQuota": 1,
+    "riskReportRequiresAdminAndReturnsOnlyOperationalIdentifiers": 1
+  },
+  "finwallet_api.wallet.WalletControllerIntegrationTest": {
+    "authenticatedUserCanRetrieveTheirOwnWallet": 1,
+    "responseDoesNotExposeInternalOrSensitiveEntityFields": 1,
+    "returnedBalanceAndCurrencyMatchDatabaseValues": 1,
+    "unauthenticatedRequestReceives401": 1,
+    "userCannotRetrieveAnotherUsersWallet": 1,
+    "userWithoutWalletReceives404": 1
+  },
+  "finwallet_api.wallet.WalletRegistrationRollbackIntegrationTest": {
+    "userRegistrationRollsBackWhenWalletCreationFails": 1
+  }
+}
