@@ -86,3 +86,5 @@ Run `bash scripts/ci/local-backend.sh` with Docker running to mirror the backend
 The required CI gate also assesses resolved Maven and Bun dependencies, the checkout and deployed image targets. See the [security and CI verification guide](docs/feature-18-7-security-and-ci-verification.md) for policy, local commands and outstanding findings.
 
 Feature 18.7A records the patched frontend and remaining PostgreSQL and Redis security blockers. [Vulnerability remediation](docs/feature-18-7a-vulnerability-remediation.md)
+
+Feature 18 CI engineering and hosted verification are complete. The image security gate still blocks release. See the [CI handover and reproduction guide](docs/feature-18-8b-final-ci-cd-review.md).

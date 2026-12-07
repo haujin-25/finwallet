@@ -24,6 +24,8 @@
 
 ### Added
 
+- Document the completed Feature 18 CI handover and native hosted failure drill. Release remains blocked by the infrastructure image security gate.
+
 - Document PostgreSQL and Redis vulnerability applicability by exact image and retain the unresolved release blockers.
 
 - Require fresh dependency, container and secret scan evidence in Feature 18.7. Pin the patched Node CI runtime and retain sanitized deployment timing.

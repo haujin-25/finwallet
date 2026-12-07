@@ -8,6 +8,8 @@ For CI security policy fixtures and live advisory assessment, follow the [Featur
 
 On macOS, check `command -v psql` and `psql --version` before running the disposable backend launcher. Homebrew libpq 17.4 was verified against PostgreSQL 15. [Remediation and verification](feature-18-7a-vulnerability-remediation.md)
 
+For current tool versions and exact CI reproduction commands, see the [Feature 18 handover](feature-18-8b-final-ci-cd-review.md#developer-reproduction).
+
 For a clean deployment, follow the [Compose and Playwright deployment smoke](feature-18-6-deployment-smoke-verification.md). It uses isolated volumes and exercises real restricted-role posting and HTTPS.
 
 For targeted Maven testing after provisioning a disposable database and exporting credentials as in [Getting started](01-getting-started.md):

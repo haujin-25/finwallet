@@ -158,3 +158,5 @@ FinWallet is an actively developed fintech engineering portfolio project.
 The application is intended for learning and demonstration, not production financial services.
 
 Feature 18.7A patches frontend dependencies using Bun 1.4.4 and preserves the Node 22.23.5 runtime. Use the committed lockfile with `bun install --frozen-lockfile`. [Security remediation](../finwallet-api/docs/feature-18-7a-vulnerability-remediation.md)
+
+See the [Feature 18 CI handover](../finwallet-api/docs/feature-18-8b-final-ci-cd-review.md) for clean frontend verification, browser smoke and hosted results.

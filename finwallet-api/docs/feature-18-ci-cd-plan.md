@@ -126,6 +126,8 @@ Feature 18.7B documents the remaining service image risks and records individual
 
 Feature 18.7C separates authorization to collect native hosted CI evidence from production release approval. A draft PR can run all five jobs while the image policy is expected to fail. The application remains blocked and the active exception list is empty. Remote operations for 18.8A require separate approval at the pre-push checkpoint. [Targeted remediation and hosted procedure](feature-18-7c-final-remediation-assessment.md) · [Hosted verification checkpoint](feature-18-8a-hosted-ci-verification.md)
 
+Feature 18.8A completed initial, failure-drill and recovery runs on native AMD64. Feature 18.8B completed engineering review and handover. Required verification remained red because of the image policy. Integration review, branch protection and release remain separate decisions. [Hosted evidence](feature-18-8a-hosted-ci-verification.md) · [Final handover](feature-18-8b-final-ci-cd-review.md)
+
 Proposed paths are illustrative. Phase 18.2 includes minimal disposable Postgres/Redis and grants from its first real full-suite check. Phase 18.4 consolidates and expands that setup. A temporary unit-only check may help development, but cannot become the required backend gate.
 
 | Phase and objective | Expected files and dependencies | Tasks, acceptance and verification | Risk and rollback |
@@ -139,6 +141,6 @@ Proposed paths are illustrative. Phase 18.2 includes minimal disposable Postgres
 | **18.8A Hosted evidence** | Temporary branch or draft PR with an approved revision. Requires explicit authorization to push and run. | Collect native AMD64 results, a baseline, a controlled mandatory-job failure and recovery. Preserve the security policy and expect an aggregate failure while the image blocker remains. | No merge, deployment or remote settings changes. Keep failure evidence and close the draft after collection. |
 | **18.8 Final release verification** | Final verification report and operational documentation. Requires the existing security policy to pass. | Review fresh mandatory results, scanner evidence, failure logs and safe teardown. Treat branch protection and release decisions as separate approvals. | Hosted evidence alone cannot authorize a release. |
 
-## Readiness verdict
+## Original planning verdict
 
 **READY TO PROCEED TO FEATURE 18.2** after explicit approval. The repository already supplies the needed test runner, schema migrations and runtime-role grant scripts. Establish a non-skipping backend baseline before treating any new status check as a release gate. No CI workflow or application code was modified during this phase.
