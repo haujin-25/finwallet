@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from datetime import UTC, datetime
 import json
 import os
 import re
@@ -109,7 +110,7 @@ class Api:
         tls = ssl.create_default_context(cafile=str(ca))
         self.client = build_opener(ProxyHandler({}), HTTPSHandler(context=tls), NoRedirect())
 
-    def request(self, path, status=200, body=None, token=None, decode=True):
+    def request(self, path, status=200, body=None, token=None, decode=True, request_id=False):
         headers = {"Accept": "application/json" if decode else "text/html"}
         if token:
             headers["Authorization"] = "Bearer " + token
@@ -126,7 +127,11 @@ class Api:
                 if response.status != status:
                     raise UnexpectedStatus(status, response.status)
                 data = response.read()
-                return json.loads(data) if decode and data and status < 400 else None
+                payload = json.loads(data) if decode and data and status < 400 else None
+                if request_id:
+                    values = response.headers.get_all("X-Request-ID", [])
+                    return values[0] if len(values) == 1 else None
+                return payload
         except TimeoutError:
             # Group paths by their static operation prefix. Do not expose references or URL data.
             parts = path.split("/")
@@ -228,17 +233,20 @@ def financial_api(stack, api, report, ledger_counts):
     api.balance(recipient_token, 0)
     report("API authentication, wallet creation and unauthorized rejection passed.")
 
+    correlation_since = datetime.now(UTC).isoformat()
     deposit = api.request("/api/deposits", 201, {"amount": 1000, "idempotencyKey": "smoke-deposit"}, sender_token)
     path = "/api/funding/" + deposit["reference"]
     wait_for(lambda: api.request(path, token=sender_token)["status"] == "COMPLETED", 45,
              "Simulator deposit did not settle by its deadline.")
     api.request(path, 404, token=recipient_token)
     api.balance(sender_token, 1000)
-    api.request("/api/admin/funding/" + deposit["reference"] + "/gateway-reconcile", body={}, token=admin_token)
+    retrieve_root = api.request("/api/admin/funding/" + deposit["reference"] + "/gateway-reconcile",
+                                body={}, token=admin_token, request_id=True)
     api.balance(sender_token, 1000)
     require(stack.sql("backend-db", "runtime", ledger_counts["deposit"]) == "1|2|2000|0",
             "Duplicate signed evidence altered the one receipt or balanced funding legs.")
     report("API verified gateway evidence and duplicate replay: 1 receipt, 2 balanced legs, 1000 sen.")
+    verify_gateway_correlation(stack, correlation_since, retrieve_root, report)
 
     payload = {"recipientEmail": recipient["email"], "amount": 200, "idempotencyKey": "smoke-transfer"}
     transfer = api.request("/api/transfers", 201, payload, sender_token)
@@ -342,34 +350,89 @@ def verify_topology(stack, report):
     return history_before, schema_query
 
 
-def verify_correlation(stack, bff_log):
-    def records(text, service, event):
-        for line in text.splitlines():
-            if " | " in line:
-                line = line.split(" | ", 1)[1].lstrip()
-            if not line.startswith("{"):
-                continue
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, dict) and item.get("service") == service and item.get("event") == event:
-                yield item
+REQUEST_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
-    def ids(items, field):
-        return {value for item in items if isinstance(value := item.get(field), str)
-                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value)}
 
-    backend = stack.call("logs", "--no-color", "--no-log-prefix", "--tail", "500", "backend")
-    gateway = stack.call("logs", "--no-color", "--no-log-prefix", "--tail", "500", "gateway")
-    backend_ids = ids(records(backend, "finwallet-backend", "http_completed"), "requestId")
-    require(backend_ids & ids(records(bff_log.read_text(), "finwallet-bff", "upstream_completed"),
-                              "downstreamRequestId"), "No BFF-to-backend request link found.")
-    require(ids(records(backend, "finwallet-backend", "gateway_request"), "correlationId")
-            & ids(records(gateway, "finwallet-gateway", "http_completed"), "correlationId"),
-            "No authenticated backend-to-gateway correlation found.")
-    require(backend_ids & ids(records(gateway, "finwallet-gateway", "gateway_callback"), "downstreamRequestId"),
-            "No signed callback response link found.")
+def operational_records(text, service, event, **filters):
+    for line in text.splitlines():
+        line = line.lstrip()
+        if not line.startswith("{") and " | " in line:
+            line = line.split(" | ", 1)[1].lstrip()
+        if not line.startswith("{"):
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(item, dict) and item.get("service") == service and item.get("event") == event
+                and all(item.get(key) == value for key, value in filters.items())):
+            yield item
+
+
+def valid_request_id(value):
+    return isinstance(value, str) and REQUEST_ID.fullmatch(value) is not None
+
+
+def record_ids(items, field):
+    return {value for item in items if valid_request_id(value := item.get(field))}
+
+
+def correlation_logs(stack, service, since):
+    # Collect the operation window. A tail of raw lines can drop the early JSON
+    # events after unrelated, multiline Hibernate SQL is printed.
+    return stack.call("logs", "--no-color", "--no-log-prefix", "--since", since, service)
+
+
+def verify_gateway_correlation(stack, since, retrieve_root, report):
+    backend = correlation_logs(stack, "backend", since)
+    gateway = correlation_logs(stack, "gateway", since)
+    outgoing = list(operational_records(backend, "finwallet-backend", "gateway_request",
+                                       operation="retrieve", status=200))
+    incoming = list(operational_records(gateway, "finwallet-gateway", "http_completed",
+                                       operation="http", status=200))
+    backend_roots = record_ids(outgoing, "correlationId")
+    gateway_roots = record_ids(incoming, "correlationId")
+    valid_root = valid_request_id(retrieve_root)
+    matched_root = valid_root and retrieve_root in backend_roots & gateway_roots
+
+    # Gateway workers use a separate local root. The backend starts another
+    # root for the signed callback, which the worker links by response ID.
+    callbacks = list(operational_records(gateway, "finwallet-gateway", "gateway_callback",
+                                        operation="callback", status=204))
+    callback_ids = {item["downstreamRequestId"] for item in callbacks
+                    if valid_request_id(item.get("downstreamRequestId"))
+                    and valid_request_id(item.get("correlationId"))
+                    and item["downstreamRequestId"] != item["correlationId"]
+                    and item["downstreamRequestId"] != retrieve_root
+                    and item["correlationId"] != retrieve_root}
+    received = list(operational_records(backend, "finwallet-backend", "http_completed",
+                                        operation="http", status=204))
+    received_ids = {item["requestId"] for item in received if valid_request_id(item.get("requestId"))
+                    and item["requestId"] == item.get("correlationId")}
+    callback_matches = callback_ids & received_ids
+
+    report(f"Gateway correlation counts: retrieval events backend={len(outgoing)} gateway={len(incoming)}; "
+           f"valid roots backend={len(backend_roots)} gateway={len(gateway_roots)}; "
+           f"valid response anchor={int(valid_root)} matched anchor={int(matched_root)}; "
+           f"callback events gateway={len(callbacks)} backend={len(received)}; "
+           f"valid callback links gateway={len(callback_ids)} backend={len(received_ids)}; "
+           f"callback matches={len(callback_matches)}.")
+    require(matched_root, "No authenticated backend-to-gateway correlation for the deposit evidence lookup.")
+    require(callback_matches, "No signed callback response link found in the deposit window.")
+    report("Verified authenticated gateway evidence lookup correlation and the independent signed callback link.")
+
+
+def verify_bff_correlation(stack, since, bff_log, report):
+    backend = correlation_logs(stack, "backend", since)
+    backend_ids = record_ids(operational_records(backend, "finwallet-backend", "http_completed"),
+                             "requestId")
+    downstream = record_ids(operational_records(bff_log.read_text(), "finwallet-bff", "upstream_completed"),
+                            "downstreamRequestId")
+    matched = backend_ids & downstream
+    report(f"BFF correlation counts: backend requests={len(backend_ids)} "
+           f"BFF response links={len(downstream)} matches={len(matched)}.")
+    require(matched, "No BFF-to-backend request link found.")
+    report("Verified BFF response-ID links to Spring requests.")
 
 
 def main():
@@ -454,6 +517,7 @@ def main():
             report("BFF rejected missing/HTTP upstream and production mock mode over verified HTTPS.")
 
             stage = "Playwright browser smoke"
+            bff_since = datetime.now(UTC).isoformat()
             started = time.monotonic()
             with bff(artifact, upstream, upstream_ca, cert, key, work / "bff.log") as url:
                 await_http(Api(url, root), "/login", 200)
@@ -482,9 +546,8 @@ def main():
             report("Browser transfer posted to real wallets: 675/325 sen, two balanced journals and one revoked "
                    f"refresh family in {time.monotonic() - started:.1f}s.")
 
-            stage = "cross-service request correlation"
-            verify_correlation(stack, work / "bff.log")
-            report("Verified BFF response links, authenticated gateway correlation and signed callback response links.")
+            stage = "BFF response correlation"
+            verify_bff_correlation(stack, bff_since, work / "bff.log", report)
 
             stage = "restart, migration rerun and reconciliation"
             for name in ("backend-migrate", "gateway-migrate"):

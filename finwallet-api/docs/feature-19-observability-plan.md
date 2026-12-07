@@ -134,3 +134,7 @@ The [Feature 19.2 verification report](feature-19-2-logging-and-correlation-veri
 ## Remaining limitations
 
 No service processes were started to produce new metrics or benchmark overhead in this phase. Framework auto-configuration, endpoint behavior under injected outages, safe label maps, alert calibration and optional monitoring compatibility remain implementation tests. No cross-service trace continuity, runtime log aggregation or SLO compliance is established. The five reliability findings remain open and none is assumed to share a cause. The existing Feature 18 infrastructure security failure, unconfigured branch protection and incomplete full-history secret audit remain separate from observability development readiness.
+
+### Feature 19.2 deployment follow-up
+
+The [Feature 19.2A correction report](feature-19-2a-correlation-correction.md) documents the deployed log collection defect and planned corrective verification. Feature 19.3 remains on hold until deployment acceptance is demonstrated.

@@ -226,3 +226,48 @@ gh pr create --repo haujin-25/finwallet --draft --base main \
 ### Authorized EOF correction
 
 The Docker wrapper now classifies a final bounded buffer at EOF using the same fixed allowlist as newline-terminated output. Empty and oversized buffers stay excluded. The added fixture checks terminated and unterminated output, exactly one classification, no synthetic credential disclosure and child exit 17. All four Docker diagnostic fixtures passed. The three existing candidate paths affected by this follow-up are this report, the wrapper and its fixture. The candidate remains 30 paths.
+
+## Authorized hosted verification result
+
+The EOF correction and the reviewed 30 paths were committed as `cb2a8f89edaf40195f18f43dfeb3f1a8b3a53a0f` on `feature/19-observability`. Local pinned Trivy checkout verification covered 490 files with zero secret findings. Four Docker diagnostic fixtures, Python syntax checks, actionlint and whitespace checks passed. The policy files were unchanged and the active exception list was empty. Full local application suites were not repeated for the Python-only correction.
+
+[Draft PR #2](https://github.com/haujin-25/finwallet/pull/2) triggered [workflow run 47786149689, attempt 1](https://github.com/haujin-25/finwallet/actions/runs/47786149689) via `pull_request` on 2026-12-07 from 09:03:34 to 09:06:34 UTC. GitHub checked out test merge `ec157cef909ef7cab7b8626e1a5254f7fa1573dd`, with main and the approved Feature 19 head as parents. Its tree `9b43b664408cd227cf8e2cffac8a33b385d43074` exactly matched the approved commit tree. GitHub Actions used native Linux AMD64, Ubuntu 24.04.5 LTS runner image `20261129.29.1`. Main remains `3d0ce638f3eb3947c6b9634dcb5f027491286e34` and draft PR #1 remains open at `519a3ba25da12d8603089e04b816dfce71fcec14`.
+
+| Job | Elapsed | Conclusion and evidence |
+| --- | ---: | --- |
+| Backend regression | 2m06s | Passed. 354 tests with zero failures, errors or skips. Mandatory evidence covered 26 suites, including request correlation, commit/rollback/replay logging and the existing financial/audit cases. PostgreSQL, Redis, Flyway and restricted runtime grants passed. |
+| Frontend regression | 58s | Passed. 156 tests in 16 files with zero failures, skips or todos. All 145 mandatory cases in 14 files passed. Frozen install, zero-warning lint, TypeScript, BFF correlation checks, production build and Node runtime policy checks passed. |
+| Dependency and secret verification | 33s | Passed. Complete Maven runtime/test, Bun frontend, browser-test and checkout evidence. Zero findings and zero checkout secrets across 490 files. |
+| Docker build verification | 1m26s | Failed on completed image-policy evaluation. The four diagnostic fixtures, all three builds, AMD64 inspection and all five mandatory image scans completed. Backend, gateway and migrator used Java 21.0.13.1 and UID:GID 10001:10001. |
+| Deployment topology verification | 2m49s | Failed at the cross-service correlation stage after the financial API and all three browser scenarios passed. |
+| Required verification | 5s | Failed and recorded both `CONTAINER_RESULT: failure` and `DEPLOYMENT_RESULT: failure`. Backend, frontend and dependency security were all recorded as successful. |
+
+All five artifacts were available with 14-day retention. A targeted Trivy scan of the downloaded artifact files found zero secrets. No raw service log or request ID was included in the retained deployment summary.
+
+### Deployment and correlation
+
+Both PostgreSQL instances, Redis, gateway and Spring were healthy. TLS initialization and both migrators exited zero. Startup and infrastructure checks took **29.5 seconds**. Trusted HTTPS passed, including simulator TLS in both directions. The expected SQLSTATE 42501 protected live DDL, ledger/payment deletion and audit/history writes. Backend financial operations used the deployed `finwallet_runtime` role.
+
+Real registration, authentication, wallet creation, unauthorized rejection, 1,000-sen deposit, 250-sen partial refund, signed gateway evidence, duplicate replay protection, transfer idempotency, conflicting-key and insufficient-funds rejection and account isolation passed. The deposit/refund flow took 3.9 seconds, and the representative API stage including the runtime-role check took 2.2 seconds. These are aggregate stages. The artifact has no standalone registration duration. Gateway evidence showed one receipt and two balanced legs. The protected-session, transfer-history and logout-isolation browser scenarios all passed on Playwright 1.65.2 and Firefox 159.0. The 9.8-second browser stage verified 675/325 sen balances, two balanced transfer journals and one revoked backend refresh family.
+
+The BFF-to-Spring response-ID intersection passed. The following Spring-to-simulator correlation-root intersection was empty, triggering `No authenticated backend-to-gateway correlation found.` This proves that the smoke verifier failed to find matching retained log records after the functional gateway flow succeeded. The retained evidence neither shows whether the header was absent/replaced nor whether the log reader omitted a valid record. The callback join runs after this assertion and was not reached. No distributed tracing was tested. The next bounded diagnostic would count parsed events and valid IDs per hop without retaining raw identifiers, then exercise the actual authenticated header over HTTPS to isolate propagation from ingestion. That work requires separate approval.
+
+Cleanup removed the disposable Compose containers, networks and volumes. The failing assertion prevented migrator rerun, service restart and final reconciliation from executing. Balanced journals and passing browser checks are partial evidence. No fresh zero-discrepancy reconciliation or restart-persistence result was produced.
+
+### Release policy and reliability
+
+Trivy 0.76.2 used the vulnerability database updated at 2026-12-07 07:04:39 UTC and the image Java database updated at 01:00:23 UTC. All five image scan targets completed with structured evidence tied to the tested checkout. Application images had zero Critical or High records. PostgreSQL had four Critical and 123 High records, and Redis had seven High records. The aggregate **134 blocking records correspond to 67 unique advisory IDs**. CVE-2026-6653 remains a Critical blocker. CVE-2026-137075 is Medium in this report and remains escalated. An expected policy rejection was established from complete evidence, rather than inferred from the generic image job error.
+
+The gateway request timeout, Compose startup deadline, HTTP read deadline, local PostgreSQL bootstrap connectivity issue and intermittent Docker build failure remain open. None recurred in this attempt, and the hosted path does not reproduce the local PostgreSQL client environment. Correlation evidence failure is a separate open issue. No workflow rerun, additional commit, push, merge or policy change was made. This hosted result is recorded locally only.
+
+| Decision | Verdict |
+| --- | --- |
+| Feature 19.2 implementation | **INCOMPLETE**. The approved code is committed and regression-tested, but the required deployed correlation behavior is unverified. |
+| Hosted verification | **COMPLETE**. All six job outcomes and their available artifacts were collected. |
+| Deployment acceptance | **INCOMPLETE**. Two correlation joins, restart and reconciliation remain outstanding. |
+| Application release | **NOT READY FOR RELEASE**. The security policy correctly rejected 134 findings. |
+| Feature 19.3 | **NOT READY**. Resolve and verify the remaining Feature 19.2 deployment acceptance checks first. |
+
+### Feature 19.2A follow-up
+
+The hosted run did not preserve enough raw evidence to locate the exact lost record. The [targeted correlation correction report](feature-19-2a-correlation-correction.md) documents a reproducible fixed-tail evidence loss, real HTTPS dispatch and callback joins, and the operation-scoped verification correction awaiting a hosted run.
