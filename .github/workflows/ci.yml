@@ -60,6 +60,10 @@ jobs:
           CI_POSTGRES_PASSWORD: disposable-ci-bootstrap
           CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-backend
         run: bash scripts/ci/backend.sh
+      - name: Controlled backend failure drill
+        run: |
+          printf '%s\n' FINWALLET_18_8A_BACKEND_DRILL
+          exit 1
       - name: Retain sanitized verification evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
