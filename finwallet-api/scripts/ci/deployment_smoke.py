@@ -1,0 +1,512 @@
+"""Run mandatory API and browser smoke scenarios on one owned Compose project."""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
+
+ROOT = Path(__file__).resolve().parents[2]
+SECRETS = ("JWT_SECRET", "GATEWAY_API_SECRET", "GATEWAY_WEBHOOK_SECRET",
+           *(f"{name}_{role}_PASSWORD" for name in ("BACKEND", "GATEWAY")
+             for role in ("POSTGRES", "MIGRATION", "RUNTIME", "TLS")))
+BROWSER = {"BROWSER protected-session", "BROWSER transfer-history", "BROWSER logout-isolation"}
+
+
+def command(args, **options):
+    return subprocess.run(args, check=True, timeout=options.pop("timeout", 30),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options).stdout.strip()
+
+
+def require(condition, reason):
+    if not condition:
+        raise AssertionError(reason)
+
+
+def wait_for(check, seconds, reason):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.5)
+    raise AssertionError(reason)
+
+
+class Stack:
+    def __init__(self, work, platform):
+        self.work = work
+        self.project = "finwallet-smoke-" + secrets.token_hex(8)
+        env_file = work / "compose.env"
+        env_file.write_text("".join(f"{name}={secrets.token_hex(32)}\n" for name in SECRETS)
+                            + "FINWALLET_HOST_PORT=0\n")
+        override = work / "platform.json"
+        override.write_text(json.dumps({"services": {
+            service: {"platform": platform} for service in ("backend", "gateway", "backend-migrate", "gateway-migrate")
+        }}))
+        self.args = ["docker", "compose", "--project-name", self.project, "--env-file", str(env_file),
+                     "--project-directory", str(ROOT), "-f", str(ROOT / "compose.yml"), "-f", str(override)]
+        self.env = {key: os.environ[key] for key in ("PATH", "HOME", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_CONFIG")
+                    if key in os.environ}
+
+    def call(self, *args, **options):
+        return command(self.args + list(args), env=self.env, **options)
+
+    def sql(self, database, role, query, expected_state=None):
+        selector = {"runtime": "RUNTIME", "migration": "MIGRATION", "bootstrap": "POSTGRES"}[role]
+        script = (
+            'set -eu; export PGCONNECT_TIMEOUT=3 PGOPTIONS="-c statement_timeout=5000"; '
+            'case "$1" in POSTGRES) user=postgres; password=$POSTGRES_PASSWORD;; '
+            'MIGRATION) user=$MIGRATION_USER; password=$MIGRATION_PASSWORD;; '
+            'RUNTIME) user=$RUNTIME_USER; password=$RUNTIME_PASSWORD;; esac; '
+            'PGPASSWORD="$password" psql -X -At -h 127.0.0.1 -U "$user" -d "$APP_DATABASE" '
+            '-v ON_ERROR_STOP=1 -v VERBOSITY=verbose -c "$2"'
+        )
+        try:
+            output = self.call("exec", "-T", database, "sh", "-c", script, "sh", selector, query)
+        except subprocess.CalledProcessError as error:
+            if expected_state and f"ERROR:  {expected_state}:" in error.output:
+                return
+            raise AssertionError(f"{database} {role} SQL failed for an unexpected reason.") from None
+        require(expected_state is None, f"{database} {role} unexpectedly had a prohibited grant.")
+        return output
+
+    def backend_endpoint(self):
+        endpoint = self.call("port", "backend", "8080")
+        require(endpoint.startswith("127.0.0.1:") and endpoint.count(":") == 1, "Backend must publish only loopback.")
+        return endpoint
+
+    def statuses(self):
+        text = self.call("ps", "-a", "--format", "json")
+        rows = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines()]
+        return {row["Service"]: (row["State"], row["Health"], row["ExitCode"]) for row in rows}
+
+
+class UnexpectedStatus(AssertionError):
+    def __init__(self, expected, actual):
+        super().__init__(f"Expected HTTP {expected}, received {actual}.")
+        self.actual = actual
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Api:
+    def __init__(self, url, ca):
+        self.url = url
+        tls = ssl.create_default_context(cafile=str(ca))
+        self.client = build_opener(ProxyHandler({}), HTTPSHandler(context=tls), NoRedirect())
+
+    def request(self, path, status=200, body=None, token=None, decode=True):
+        headers = {"Accept": "application/json" if decode else "text/html"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(self.url + path, None if body is None else json.dumps(body).encode(), headers)
+        started = time.monotonic()
+        try:
+            try:
+                response = self.client.open(request, timeout=8)
+            except HTTPError as failure:
+                response = failure
+            with response:
+                if response.status != status:
+                    raise UnexpectedStatus(status, response.status)
+                data = response.read()
+                return json.loads(data) if decode and data and status < 400 else None
+        except TimeoutError:
+            # Group paths by their static operation prefix. Do not expose references or URL data.
+            parts = path.split("/")
+            category = "/".join(parts[:4] if path.startswith("/api/auth/") else parts[:3])
+            raise AssertionError(f"{request.get_method()} {category} exceeded the 8-second read deadline "
+                                 f"(elapsed {time.monotonic() - started:.1f}s).") from None
+
+    def login(self, user):
+        return self.request("/api/auth/login", body=user)["accessToken"]
+
+    def balance(self, token, expected):
+        wallet = self.request("/api/wallets/me", token=token)
+        require((wallet["currency"], wallet["balance"], wallet["availableBalance"], wallet["reservedBalance"])
+                == ("MYR", expected, expected, 0), "Unexpected exact wallet balances.")
+
+
+def certificates(work):
+    root, root_key = work / "bff-ca.pem", work / "bff-ca.key"
+    leaf, leaf_key, csr = work / "bff.pem", work / "bff.key", work / "bff.csr"
+    ext = work / "leaf.ext"
+    ext.write_text(
+        "subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+    )
+    config = work / "ca.cnf"
+    config.write_text(
+        "[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\n"
+        "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n"
+        "subjectKeyIdentifier=hash\n"
+    )
+    command(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", str(root_key), "-out", str(root), "-days", "1", "-subj", "/CN=FinWallet smoke CA",
+             "-config", str(config)])
+    command(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", str(leaf_key), "-out", str(csr), "-subj", "/CN=127.0.0.1"])
+    command(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(root), "-CAkey", str(root_key),
+             "-CAcreateserial", "-out", str(leaf), "-days", "1", "-extfile", str(ext)])
+    command(["openssl", "verify", "-CAfile", str(root), str(leaf)])
+    return root, leaf, leaf_key
+
+
+@contextmanager
+def bff(artifact, upstream, upstream_ca, cert, key, log, mock="false"):
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    env = dict(PATH=os.environ["PATH"], HOST="127.0.0.1", PORT=str(port), NODE_ENV="production",
+               NODE_EXTRA_CA_CERTS=str(upstream_ca), NITRO_SSL_CERT=str(cert),
+               NITRO_SSL_KEY=str(key), FINWALLET_API_BASE_URL=upstream, VITE_USE_MOCK_API=mock)
+    with log.open("wb") as output:
+        process = subprocess.Popen(["node", str(artifact)], env=env, stdout=output, stderr=output)
+        try:
+            yield f"https://127.0.0.1:{port}"
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def await_http(api, path, status):
+    def ready():
+        try:
+            api.request(path, status, decode=False)
+            return True
+        except URLError as error:
+            if isinstance(error.reason, ssl.SSLCertVerificationError):
+                raise AssertionError("HTTPS certificate verification failed.") from None
+            return False
+        except ConnectionError:
+            return False
+        except UnexpectedStatus as error:
+            if status == 200 and error.actual == 503:
+                return False
+            raise
+    wait_for(ready, 45, "HTTPS application was not ready.")
+
+
+def history(api, token, reference, direction, amount):
+    items = api.request("/api/wallets/me/activity", token=token)["items"]
+    return any((row["reference"], row["direction"], row["amount"], row["status"])
+               == (reference, direction, amount, "COMPLETED") for row in items)
+
+
+def financial_api(stack, api, report, ledger_counts):
+    sender, recipient, admin = ({"email": f"{name}@example.test", "password": secrets.token_urlsafe(24)}
+                                for name in ("smoke-sender", "smoke-recipient", "smoke-admin"))
+    for user in (sender, recipient, admin):
+        api.request("/api/auth/register", 201, {**user, "fullName": "Synthetic Smoke Wallet"})
+    stack.sql("backend-db", "migration", "UPDATE users SET role='ROLE_ADMIN' WHERE email='smoke-admin@example.test'")
+    api.request("/api/wallets/me", 401)
+    api.request("/api/auth/login", 401, {**sender, "password": "incorrect-synthetic-password"})
+    sender_token, recipient_token, admin_token = map(api.login, (sender, recipient, admin))
+    api.balance(sender_token, 0)
+    api.balance(recipient_token, 0)
+    report("API authentication, wallet creation and unauthorized rejection passed.")
+
+    deposit = api.request("/api/deposits", 201, {"amount": 1000, "idempotencyKey": "smoke-deposit"}, sender_token)
+    path = "/api/funding/" + deposit["reference"]
+    wait_for(lambda: api.request(path, token=sender_token)["status"] == "COMPLETED", 45,
+             "Simulator deposit did not settle by its deadline.")
+    api.request(path, 404, token=recipient_token)
+    api.balance(sender_token, 1000)
+    api.request("/api/admin/funding/" + deposit["reference"] + "/gateway-reconcile", body={}, token=admin_token)
+    api.balance(sender_token, 1000)
+    require(stack.sql("backend-db", "runtime", ledger_counts["deposit"]) == "1|2|2000|0",
+            "Duplicate signed evidence altered the one receipt or balanced funding legs.")
+    report("API verified gateway evidence and duplicate replay: 1 receipt, 2 balanced legs, 1000 sen.")
+
+    payload = {"recipientEmail": recipient["email"], "amount": 200, "idempotencyKey": "smoke-transfer"}
+    transfer = api.request("/api/transfers", 201, payload, sender_token)
+    require((transfer["status"], transfer["amount"]) == ("COMPLETED", 200), "Unexpected transfer result.")
+    require(api.request("/api/transfers", 201, payload, sender_token)["transferReference"] == transfer["transferReference"],
+            "Idempotent transfer replay changed the reference.")
+    api.request("/api/transfers", 409, {**payload, "amount": 201}, sender_token)
+    api.request("/api/transfers", 422, {**payload, "amount": 5000, "idempotencyKey": "smoke-insufficient"}, sender_token)
+    api.balance(sender_token, 800)
+    api.balance(recipient_token, 200)
+    require(stack.sql("backend-db", "runtime", ledger_counts["transfer"]) == "1|2|400|0",
+            "Replay or rejection changed transfer ledger postings.")
+    require(history(api, sender_token, transfer["transferReference"], "OUTGOING", 200)
+            and history(api, recipient_token, transfer["transferReference"], "INCOMING", 200)
+            and not any(row["reference"] == deposit["reference"] for row in
+                        api.request("/api/wallets/me/activity", token=recipient_token)["items"]),
+            "Wallet activity ownership, amount or direction mismatch.")
+    report("API transfer, replay, conflicts, insufficient funds and isolated activity passed: 800/200 sen.")
+    return sender, recipient, sender_token, recipient_token, admin_token
+
+
+def run_browser(browser, fixture):
+    args = ["node", str(browser), str(fixture)]
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+        try:
+            output, _ = process.communicate(timeout=120)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            process.terminate()
+            try:
+                process.communicate(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+            raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, args, output)
+    return output
+
+
+def verify_browser_evidence(output):
+    lines = output.splitlines()
+    require(len(lines) == len(BROWSER) and set(lines) == BROWSER, "Incomplete or duplicate browser smoke evidence.")
+    return lines
+
+LEDGER = {
+    "deposit": """
+        SELECT (SELECT count(*) FROM funding_provider_events e WHERE e.operation_reference=f.reference),
+               count(l.id), coalesce(sum(l.amount),0),
+               coalesce(sum(CASE l.entry_type WHEN 'DEBIT' THEN -l.amount ELSE l.amount END),0)
+        FROM funding_operations f JOIN funding_ledger_entries l ON l.operation_id=f.id
+        WHERE f.idempotency_key='smoke-deposit' GROUP BY f.reference
+    """,
+    "transfer": """
+        SELECT count(DISTINCT t.id), count(l.id), coalesce(sum(l.amount),0),
+               coalesce(sum(CASE l.entry_type WHEN 'DEBIT' THEN -l.amount ELSE l.amount END),0)
+        FROM transfers t LEFT JOIN ledger_entries l ON l.transfer_id=t.id
+        WHERE t.idempotency_key IN ('smoke-transfer','smoke-insufficient')
+    """,
+}
+
+
+def verify_topology(stack, report):
+    status = stack.statuses()
+    for name in ("backend-db", "gateway-db", "redis", "backend", "gateway"):
+        require(status[name][:2] == ("running", "healthy"), f"{name} was not healthy.")
+    for name in ("tls", "backend-migrate", "gateway-migrate"):
+        require(status[name][0] == "exited" and status[name][2] == 0, f"{name} failed initialization.")
+    report("Topology: both PostgreSQL instances, Redis, backend and gateway healthy; TLS and migrators exited 0.")
+
+    schema_query = "SELECT string_agg(version || ':' || checksum, ',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success"
+    history_before = {}
+    for db, runtime, migration, table in (
+        ("backend-db", "finwallet_runtime", "finwallet_migrator", "ledger_entries"),
+        ("gateway-db", "gateway_runtime", "gateway_migrator", "gateway_payments"),
+    ):
+        require(stack.sql(db, "runtime", """
+            SELECT current_user, NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls,
+                   NOT has_schema_privilege('public','CREATE')
+            FROM pg_roles WHERE rolname=current_user
+        """) == runtime + "|t|t", "Unexpected deployed runtime identity or privileges.")
+        require(stack.sql(db, "migration", "SELECT current_user, has_schema_privilege('public','CREATE')")
+                == migration + "|t", "Unexpected migration identity or privileges.")
+        stack.sql(db, "runtime", "CREATE TABLE public.smoke_forbidden (id int)", "42501")
+        stack.sql(db, "runtime", f"DELETE FROM {table} WHERE false", "42501")
+        stack.sql(db, "runtime", "DELETE FROM flyway_schema_history WHERE false", "42501")
+        history_before[db] = stack.sql(db, "migration", schema_query)
+        require(history_before[db], "Empty migration history.")
+    stack.sql("backend-db", "runtime", "UPDATE audit_events SET occurred_at=occurred_at WHERE false", "42501")
+    report("Privileges: both runtime credentials verified; live DDL, ledger/payment deletion and audit/history writes denied by SQLSTATE 42501.")
+
+    stack.call("exec", "-T", "backend", "curl", "-fsS", "--max-time", "5",
+               "--cacert", "/trust/gateway.pem", "https://gateway:8090/health/ready")
+    stack.call("exec", "-T", "gateway", "curl", "-fsS", "--max-time", "5",
+               "--cacert", "/trust/backend.pem", "https://backend:8080/health/ready")
+    require(stack.call("exec", "-T", "backend", "curl", "-sS", "--max-time", "5",
+                       "--cacert", "/trust/gateway.pem", "-o", "/dev/null", "-w", "%{http_code}",
+                       "-H", "Authorization: Bearer synthetic-invalid",
+                       "https://gateway:8090/payments/smoke-invalid") == "401",
+            "Gateway accepted invalid authentication.")
+    report("Gateway: verified TLS in both directions and invalid provider authentication rejected.")
+    return history_before, schema_query
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifact", required=True, type=Path)
+    parser.add_argument("--platform", default="linux/amd64", choices=("linux/amd64", "linux/arm64"))
+    args = parser.parse_args()
+    evidence = Path(os.environ["CI_DIAGNOSTICS_DIR"])
+    evidence.mkdir(parents=True, exist_ok=True)
+    summary = evidence / "summary.txt"
+    summary.write_text("")
+
+    def report(message):
+        print(message, flush=True)
+        with summary.open("a") as output:
+            output.write(message + "\n")
+
+    os.umask(0o077)
+    artifact = args.artifact.resolve()
+    stage = "artifact and browser prerequisites"
+    stack = None
+    result = 1
+
+    def interrupted(_signal, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupted)
+    with tempfile.TemporaryDirectory(prefix="finwallet-topology-") as temp:
+        work = Path(temp)
+        try:
+            require(artifact.is_file() and (artifact.parent.parent / "public").is_dir(), "Missing compiled Node artifact.")
+            require(os.environ.get("PLAYWRIGHT_BROWSERS_PATH"), "Set an isolated Playwright browser directory.")
+            require(shutil.which("certutil"), "Install the NSS certutil CLI for isolated Firefox trust.")
+            browser = ROOT / "scripts/ci/browser/smoke.mjs"
+            require((browser.parent / "node_modules/playwright").is_dir(), "Missing pinned Playwright package.")
+            stack = Stack(work, args.platform)
+            stage = "Compose config and image rebuild"
+            stack.call("config", "--quiet")
+            stack.call("build", "backend", "gateway", "backend-migrate", "gateway-migrate", timeout=1200)
+            report(f"Compose configuration and image rebuild passed ({args.platform}).")
+            stage = "Compose startup and deployed privileges"
+            started = time.monotonic()
+            stack.call("up", "-d", "--no-build", "--wait", "--wait-timeout", "180", timeout=210)
+            histories, schema_query = verify_topology(stack, report)
+            report(f"Startup and infrastructure checks completed in {time.monotonic() - started:.1f}s.")
+            endpoint = stack.backend_endpoint()
+            upstream_ca = work / "backend.pem"
+            stack.call("cp", "backend:/trust/backend.pem", str(upstream_ca))
+            api = Api("https://" + endpoint, upstream_ca)
+            api.request("/health/ready")
+
+            stage = "existing deposit and refund smoke"
+            started = time.monotonic()
+            command(["python3", str(ROOT / "scripts/compose-smoke.py"), "--project-name", stack.project,
+                     "--env-file", str(work / "compose.env")], env=stack.env, timeout=125)
+            report("Existing API smoke passed: 1000 sen deposit and 250 sen partial refund "
+                   f"in {time.monotonic() - started:.1f}s.")
+            stage = "representative financial API smoke"
+            started = time.monotonic()
+            sender, recipient, sender_token, recipient_token, admin_token = financial_api(stack, api, report, LEDGER)
+            observed = stack.sql("backend-db", "bootstrap", """
+                SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity
+                WHERE datname=current_database() AND backend_type='client backend'
+                    AND client_addr NOT IN ('127.0.0.1'::inet, '::1'::inet)
+            """)
+            require(observed == "finwallet_runtime", "Unexpected effective backend database session identity.")
+            report("Observed deployed backend PostgreSQL sessions as finwallet_runtime after financial posting "
+                   f"in {time.monotonic() - started:.1f}s.")
+
+            stage = "compiled BFF HTTPS and release policy"
+            root, cert, key = certificates(work)
+            upstream = api.url + "/api"
+            assets = [path for path in (artifact.parent.parent / "public").rglob("*") if path.is_file()]
+            require(assets and not any(upstream.encode() in asset.read_bytes() for asset in assets),
+                    "Browser assets are missing or contain the runtime upstream.")
+            for invalid, mock in (("", "false"), ("http://" + endpoint + "/api", "false"), (upstream, "true")):
+                log = work / "invalid-bff.log"
+                with bff(artifact, invalid, upstream_ca, cert, key, log, mock) as url:
+                    await_http(Api(url, root), "/login", 500)
+                    require("INVALID_RELEASE_CONFIGURATION" in log.read_text(),
+                            "BFF rejection lacked its release policy diagnostic.")
+            report("BFF rejected missing/HTTP upstream and production mock mode over verified HTTPS.")
+
+            stage = "Playwright browser smoke"
+            started = time.monotonic()
+            with bff(artifact, upstream, upstream_ca, cert, key, work / "bff.log") as url:
+                await_http(Api(url, root), "/login", 200)
+                fixture = work / "browser.json"
+                fixture.write_text(json.dumps(dict(url=url, ca=str(root), sender=sender, recipient=recipient, upstream=upstream)))
+                try:
+                    output = run_browser(browser, fixture)
+                except subprocess.CalledProcessError as error:
+                    for line in error.output.splitlines():
+                        if line.startswith("Browser scenario failed at:") or line in BROWSER:
+                            report(line)
+                    raise
+                for line in verify_browser_evidence(output):
+                    report(line)
+            api.balance(sender_token, 675)
+            api.balance(recipient_token, 325)
+            require(stack.sql("backend-db", "runtime", """
+                SELECT count(DISTINCT t.id), count(l.id), coalesce(sum(l.amount),0),
+                       coalesce(sum(CASE l.entry_type WHEN 'DEBIT' THEN -l.amount ELSE l.amount END),0)
+                FROM transfers t LEFT JOIN ledger_entries l ON l.transfer_id=t.id WHERE t.status='COMPLETED'
+            """) == "2|4|650|0", "Browser transfer did not leave two complete balanced transfer journals.")
+            require(stack.sql("backend-db", "runtime", """
+                SELECT count(*) FROM refresh_sessions s JOIN users u ON u.id=s.user_id
+                WHERE u.email='smoke-sender@example.test' AND s.revoked_at IS NOT NULL
+            """) == "1", "Browser logout did not revoke its backend refresh family.")
+            report("Browser transfer posted to real wallets: 675/325 sen, two balanced journals and one revoked "
+                   f"refresh family in {time.monotonic() - started:.1f}s.")
+
+            stage = "restart, migration rerun and reconciliation"
+            for name in ("backend-migrate", "gateway-migrate"):
+                stack.call("run", "--rm", "--no-deps", name, timeout=90)
+            stack.call("restart", "backend", "gateway", timeout=60)
+            wait_for(lambda: all(stack.statuses().get(name, ("", "", 1))[1] == "healthy"
+                                 for name in ("backend", "gateway")), 180, "Services did not recover after restart.")
+            # Port zero is assigned by Docker and can be remapped when the service restarts.
+            api = Api("https://" + stack.backend_endpoint(), upstream_ca)
+            api.request("/health/ready")
+            for db, expected in histories.items():
+                require(stack.sql(db, "migration", schema_query) == expected, "Migration history changed after rerun.")
+            api.balance(sender_token, 675)
+            api.balance(recipient_token, 325)
+            reconciled = api.request("/api/admin/reconciliation", token=admin_token)
+            require(reconciled["status"] == "PASS" and reconciled["discrepancyCount"] == 0,
+                    "Administrator reconciliation reported a discrepancy.")
+            report("Migration rerun and service restart preserved histories and balances; reconciliation PASS, 0 discrepancies.")
+            result = 0
+        except (AssertionError, OSError, subprocess.SubprocessError, ValueError, KeyError, KeyboardInterrupt) as error:
+            reason = str(error) if isinstance(error, AssertionError) else type(error).__name__
+            report(f"Failed stage: {stage} ({reason}).")
+            if (isinstance(error, subprocess.CalledProcessError) and os.environ.get("CI_KEEP_LOCAL_LOGS") == "1"
+                    and os.environ.get("GITHUB_ACTIONS") != "true"):
+                with tempfile.NamedTemporaryFile(mode="w", prefix="finwallet-smoke-error-", delete=False) as local:
+                    local.write(error.output or "")
+                    print(f"Private diagnostics: {local.name}")
+            if stack:
+                if os.environ.get("CI_KEEP_LOCAL_LOGS") == "1" and os.environ.get("GITHUB_ACTIONS") != "true":
+                    try:
+                        service_logs = stack.call("logs", "--no-color", "--tail", "120",
+                                                  "backend", "gateway", "backend-migrate", "gateway-migrate")
+                        with tempfile.NamedTemporaryFile(mode="w", prefix="finwallet-service-logs-", delete=False) as local:
+                            local.write(service_logs)
+                            print(f"Private service diagnostics: {local.name}")
+                    except (OSError, subprocess.SubprocessError):
+                        report("Private service diagnostics unavailable.")
+                try:
+                    for name, values in sorted(stack.statuses().items()):
+                        report(f"Service {name}: state={values[0]}, health={values[1]}, exit={values[2]}.")
+                except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                    report("Compose service status unavailable.")
+        finally:
+            if stack:
+                try:
+                    stack.call("down", "--volumes", "--rmi", "local", "--remove-orphans", "--timeout", "8", timeout=80)
+                    for kind in ("ps", "volume", "network"):
+                        args = ("ps", "-aq") if kind == "ps" else (kind, "ls", "-q")
+                        leftovers = command(["docker", *args, "--filter",
+                                             f"label=com.docker.compose.project={stack.project}"], env=stack.env)
+                        require(not leftovers, "Project resources remain after teardown.")
+                    report("Cleanup: disposable Compose containers, volumes and networks removed.")
+                except (OSError, subprocess.SubprocessError, AssertionError):
+                    report("Cleanup failed for the isolated verification project.")
+                    result = 1
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

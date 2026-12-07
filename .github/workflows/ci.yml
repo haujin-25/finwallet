@@ -1,0 +1,229 @@
+name: FinWallet CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finwallet-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'ci' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15-bookworm
+        env:
+          POSTGRES_DB: finwallet_ci
+          POSTGRES_USER: finwallet_ci_bootstrap
+          POSTGRES_PASSWORD: disposable-ci-bootstrap
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U finwallet_ci_bootstrap -d finwallet_ci"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+      redis:
+        image: redis:7.4-alpine
+        ports: [6379/tcp]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    defaults:
+      run:
+        working-directory: finwallet-api
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21.0.13'
+          cache: maven
+          cache-dependency-path: |
+            finwallet-api/pom.xml
+            finwallet-api/.mvn/wrapper/maven-wrapper.properties
+      - name: Verify report enforcement
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+      - name: Run backend verification
+        env:
+          CI_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          CI_REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+          CI_POSTGRES_PASSWORD: disposable-ci-bootstrap
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-backend
+        run: bash scripts/ci/backend.sh
+      - name: Retain sanitized verification evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-verification
+          path: ${{ runner.temp }}/finwallet-backend/summary.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: finwallet-frontend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: '1.4.4'
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.bun/install/cache
+          key: bun-1.4.4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('finwallet-frontend/bun.lock') }}
+      - name: Run frontend verification
+        env:
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-frontend
+        run: bash scripts/ci/frontend.sh
+      - name: Retain sanitized verification evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-verification
+          path: ${{ runner.temp }}/finwallet-frontend/summary.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  containers:
+    name: Docker build verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install checksum-verified Trivy
+        run: |
+          bash finwallet-api/scripts/ci/install-trivy.sh "$RUNNER_TEMP/finwallet-tools"
+          echo "$RUNNER_TEMP/finwallet-tools" >> "$GITHUB_PATH"
+      - name: Build, inspect and scan Linux AMD64 images
+        env:
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-containers
+        run: python3 finwallet-api/scripts/ci/container_images.py --platform linux/amd64 --security
+      - name: Retain sanitized image evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: container-verification
+          path: |
+            ${{ runner.temp }}/finwallet-containers/summary.txt
+            ${{ runner.temp }}/finwallet-containers/security-report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  deployment:
+    name: Deployment topology verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: '1.4.4'
+      - name: Compile production Node BFF
+        working-directory: finwallet-frontend
+        run: |
+          bun install --frozen-lockfile
+          env -i "PATH=$PATH" "HOME=$HOME" CI=true VITE_USE_MOCK_API=false NITRO_PRESET=node-server bun run build
+      - name: Install isolated Playwright Firefox
+        working-directory: finwallet-api/scripts/ci/browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/finwallet-firefox
+        run: |
+          bun install --frozen-lockfile
+          node node_modules/playwright/cli.js install --with-deps firefox
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get install -y --no-install-recommends libnss3-tools
+          fi
+      - name: Run deployed API and browser smoke checks
+        env:
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-deployment
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/finwallet-firefox
+        run: |
+          python3 finwallet-api/scripts/ci/deployment_smoke.py \
+            --platform linux/amd64 --artifact finwallet-frontend/.output/server/index.mjs
+      - name: Retain sanitized deployment evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deployment-verification
+          path: ${{ runner.temp }}/finwallet-deployment/summary.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  security:
+    name: Dependency and secret verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21.0.13'
+
+      - name: Install checksum-verified Trivy
+        run: |
+          bash finwallet-api/scripts/ci/install-trivy.sh "$RUNNER_TEMP/finwallet-tools"
+          echo "$RUNNER_TEMP/finwallet-tools" >> "$GITHUB_PATH"
+      - name: Exercise security policy fixtures
+        run: python3 -B -m unittest discover -s finwallet-api/scripts/ci -p security_scan_test.py
+      - name: Assess resolved dependencies and checkout credentials
+        env:
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-security
+        run: python3 finwallet-api/scripts/ci/security_scan.py
+      - name: Retain sanitized security evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dependency-and-secret-verification
+          path: ${{ runner.temp }}/finwallet-security/security-report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  required:
+    name: Required verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [backend, frontend, containers, deployment, security]
+    if: ${{ always() }}
+    steps:
+      - name: Require successful regression, security, image and deployment verification
+        env:
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          CONTAINER_RESULT: ${{ needs.containers.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+          DEPLOYMENT_RESULT: ${{ needs.deployment.result }}
+        run: |
+          test "$BACKEND_RESULT" = success &&
+            test "$FRONTEND_RESULT" = success &&
+            test "$CONTAINER_RESULT" = success &&
+            test "$DEPLOYMENT_RESULT" = success &&
+            test "$SECURITY_RESULT" = success
