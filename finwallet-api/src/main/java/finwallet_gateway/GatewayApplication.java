@@ -1,6 +1,13 @@
 package finwallet_gateway;
 
 import finwallet_gateway.protocol.GatewayProtocol;
+import finwallet_api.common.observability.ManagementToken;
+import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics;
+import io.micrometer.core.instrument.binder.jvm.JvmThreadMetrics;
+import io.micrometer.core.instrument.binder.system.ProcessorMetrics;
+import io.micrometer.core.instrument.binder.system.UptimeMetrics;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.Map;
@@ -26,15 +33,31 @@ public final class GatewayApplication {
                         required(env, "GATEWAY_TLS_PASSWORD").toCharArray())
                 : null;
         var scenario = GatewayServer.Scenario.valueOf(env.getOrDefault("GATEWAY_SCENARIO", "SUCCESS"));
+        int managementPort = Integer.parseInt(env.getOrDefault("FINWALLET_MANAGEMENT_PORT", "-1"));
+        var credential = managementPort >= 0 ? new ManagementToken(required(env, "FINWALLET_MANAGEMENT_TOKEN")) : null;
+        var meters = credential == null ? null : new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        if (meters != null) {
+            new JvmMemoryMetrics().bindTo(meters);
+            new JvmThreadMetrics().bindTo(meters);
+            new ProcessorMetrics().bindTo(meters);
+            new UptimeMetrics().bindTo(meters);
+        }
         var server = new GatewayServer(location, new InetSocketAddress(env.getOrDefault("GATEWAY_BIND_ADDRESS", "127.0.0.1"),
                 Integer.parseInt(env.getOrDefault("GATEWAY_PORT", "8090"))),
                 GatewayProtocol.requireLocalHttpOrHttps(required(env, "GATEWAY_WEBHOOK_URL")),
                 env.getOrDefault("GATEWAY_MERCHANT", "FINWALLET_DEMO"), outbound, webhook, () -> scenario,
                 Duration.parse(env.getOrDefault("GATEWAY_DELAY", "PT5S")),
                 Duration.parse(env.getOrDefault("GATEWAY_RETRY_BASE", "PT1S")),
-                Integer.parseInt(env.getOrDefault("GATEWAY_MAX_ATTEMPTS", "8")), tls);
-        Runtime.getRuntime().addShutdownHook(new Thread(server::close));
+                Integer.parseInt(env.getOrDefault("GATEWAY_MAX_ATTEMPTS", "8")), tls, meters);
+        var management = credential == null ? null
+                : new GatewayManagement(managementPort, credential, tls, server, meters);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (management != null) management.close();
+            server.close();
+            if (meters != null) meters.close();
+        }));
         server.start(true);
+        if (management != null) management.start();
     }
 
     private static String required(Map<String, String> env, String key) {

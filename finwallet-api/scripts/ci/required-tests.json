@@ -1,4 +1,22 @@
 {
+  "finwallet_api.common.observability.FinancialMetricsTest": {
+    "reconciliationDistinguishesAbsentCleanDiscrepantAndFailedRuns": 1,
+    "metricSinkFailureCannotEscapeTheTransactionCallback": 1
+  },
+  "finwallet_api.common.observability.WithdrawalMetricsSnapshotIntegrationTest": {
+    "nestedWithdrawalDoesNotRecordReservationUntilCommitAndRollbackLeavesNoHold": 1,
+    "refreshReconstructsCurrentDatabaseStateAndPreservesFreshnessOnFailure": 1
+  },
+  "finwallet_api.common.security.ManagementIntegrationTest": {
+    "exportsFrameworkMetersWithoutRequestCanaries": 1,
+    "isolatesManagementAndPreservesApplicationAuthentication": 1
+  },
+  "finwallet_api.common.security.ReadinessHealthTest": {
+    "redisFailureReportsDownWithoutExceptionDetails": 1
+  },
+  "finwallet_gateway.GatewayManagementTest": {
+    "requiresTokenAndSeparatesLivenessFromReadiness": 1
+  },
   "finwallet_api.common.observability.OperationalLogTest": {
     "reportsCommitRollbackAndReplayOnlyAfterTransactionCompletion": 1,
     "restoresNestedContextAndDoesNotShareItWithAsyncWork": 1,

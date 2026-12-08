@@ -1,6 +1,8 @@
 package finwallet_api.funding.gateway;
 
 import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.TechnicalMetrics;
+import io.micrometer.core.instrument.MeterRegistry;
 import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.funding.entity.FundingType;
 import finwallet_api.funding.provider.PaymentProvider;
@@ -31,8 +33,9 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     private final GatewaySettings settings;
     private final URI payments;
     private final HttpClient client;
+    private final MeterRegistry meters;
 
-    GatewayHttpAdapter(GatewaySettings settings, @Value("${finwallet.deployment-mode:production}") String mode) {
+    GatewayHttpAdapter(GatewaySettings settings, MeterRegistry meters, @Value("${finwallet.deployment-mode:production}") String mode) {
         if (!"local".equals(mode) || !GatewayProtocol.identifier(settings.merchant(), 100)) {
             throw new IllegalArgumentException("The HTTP payment simulator requires explicit local deployment mode and a merchant");
         }
@@ -42,6 +45,7 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
             throw new IllegalArgumentException("Gateway base URL must be an origin");
         }
         this.settings = settings;
+        this.meters = meters;
         this.payments = base.resolve("/payments");
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     }
@@ -136,10 +140,14 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
         long start = System.nanoTime();
         try {
             var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
+                    start, response.statusCode(), null);
             emit(Origin.backend, LogEvent.gateway_request, operation, httpOutcome(response.statusCode()),
                     start, response.statusCode());
             return response;
         } catch (IOException | InterruptedException failure) {
+            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
+                    start, null, failure);
             emit(Origin.backend, LogEvent.gateway_request, operation,
                     failure instanceof InterruptedException ? Result.interrupted : Result.unavailable, start, null);
             throw failure;

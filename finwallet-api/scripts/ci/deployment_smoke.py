@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -20,7 +21,8 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRETS = ("JWT_SECRET", "GATEWAY_API_SECRET", "GATEWAY_WEBHOOK_SECRET",
-           *(f"{name}_{role}_PASSWORD" for name in ("BACKEND", "GATEWAY")
+           "FINWALLET_BACKEND_MANAGEMENT_TOKEN", "FINWALLET_GATEWAY_MANAGEMENT_TOKEN",
+    *(f"{name}_{role}_PASSWORD" for name in ("BACKEND", "GATEWAY")
              for role in ("POSTGRES", "MIGRATION", "RUNTIME", "TLS")))
 BROWSER = {"BROWSER protected-session", "BROWSER transfer-history", "BROWSER logout-isolation"}
 
@@ -50,7 +52,8 @@ class Stack:
         self.project = "finwallet-smoke-" + secrets.token_hex(8)
         env_file = work / "compose.env"
         env_file.write_text("".join(f"{name}={secrets.token_hex(32)}\n" for name in SECRETS)
-                            + "FINWALLET_HOST_PORT=0\n")
+                            + "FINWALLET_HOST_PORT=0\nFINWALLET_BACKEND_MANAGEMENT_PORT=9091\n"
+                            + "FINWALLET_GATEWAY_MANAGEMENT_PORT=9092\n")
         override = work / "platform.json"
         override.write_text(json.dumps({"services": {
             service: {"platform": platform} for service in ("backend", "gateway", "backend-migrate", "gateway-migrate")
@@ -233,6 +236,7 @@ def financial_api(stack, api, report, ledger_counts):
     api.balance(recipient_token, 0)
     report("API authentication, wallet creation and unauthorized rejection passed.")
 
+    deposit_before = backend_scrape(stack)
     correlation_since = datetime.now(UTC).isoformat()
     deposit = api.request("/api/deposits", 201, {"amount": 1000, "idempotencyKey": "smoke-deposit"}, sender_token)
     path = "/api/funding/" + deposit["reference"]
@@ -240,6 +244,9 @@ def financial_api(stack, api, report, ledger_counts):
              "Simulator deposit did not settle by its deadline.")
     api.request(path, 404, token=recipient_token)
     api.balance(sender_token, 1000)
+    settled = api.request(path, token=sender_token)
+    deposit_after = backend_scrape(stack)
+    verify_completed_funding(deposit_before, deposit_after, "deposit", settled, report)
     retrieve_root = api.request("/api/admin/funding/" + deposit["reference"] + "/gateway-reconcile",
                                 body={}, token=admin_token, request_id=True)
     api.balance(sender_token, 1000)
@@ -247,12 +254,25 @@ def financial_api(stack, api, report, ledger_counts):
             "Duplicate signed evidence altered the one receipt or balanced funding legs.")
     report("API verified gateway evidence and duplicate replay: 1 receipt, 2 balanced legs, 1000 sen.")
     verify_gateway_correlation(stack, correlation_since, retrieve_root, report)
+    duplicate = backend_scrape(stack)
+    assert_delta(deposit_after, duplicate, TRANSITIONS, 0, report, known_baseline=True, kind="deposit", outcome="settled")
+    assert_delta(deposit_after, duplicate, RECEIPTS, 1, report, outcome="duplicate")
+    assert_delta(deposit_after, duplicate, PROVIDER, 1, report, known_baseline=True, outcome="verified")
 
     payload = {"recipientEmail": recipient["email"], "amount": 200, "idempotencyKey": "smoke-transfer"}
+    transfer_before = backend_scrape(stack)
     transfer = api.request("/api/transfers", 201, payload, sender_token)
     require((transfer["status"], transfer["amount"]) == ("COMPLETED", 200), "Unexpected transfer result.")
+    api.balance(sender_token, 800)
+    api.balance(recipient_token, 200)
+    require(stack.sql("backend-db", "runtime", ledger_counts["transfer"]) == "1|2|400|0",
+            "New transfer did not create exactly one balanced posting.")
+    posted = backend_scrape(stack)
     require(api.request("/api/transfers", 201, payload, sender_token)["transferReference"] == transfer["transferReference"],
             "Idempotent transfer replay changed the reference.")
+    require(stack.sql("backend-db", "runtime", ledger_counts["transfer"]) == "1|2|400|0",
+            "Idempotent replay changed the ledger.")
+    verify_transfer_metrics(transfer_before, posted, backend_scrape(stack), report)
     api.request("/api/transfers", 409, {**payload, "amount": 201}, sender_token)
     api.request("/api/transfers", 422, {**payload, "amount": 5000, "idempotencyKey": "smoke-insufficient"}, sender_token)
     api.balance(sender_token, 800)
@@ -266,6 +286,119 @@ def financial_api(stack, api, report, ledger_counts):
             "Wallet activity ownership, amount or direction mismatch.")
     report("API transfer, replay, conflicts, insufficient funds and isolated activity passed: 800/200 sen.")
     return sender, recipient, sender_token, recipient_token, admin_token
+
+
+def withdrawal_wallet(api, token, balance, reserved):
+    wallet = api.request("/api/wallets/me", token=token)
+    require((wallet["balance"], wallet["reservedBalance"], wallet["availableBalance"])
+            == (balance, reserved, balance - reserved), "Controlled funding wallet does not match persisted state.")
+
+
+def funding_ledger(stack, key, expected):
+    keys = {"smoke-metrics-deposit", "smoke-metrics-refund", "smoke-metrics-withdrawal"}
+    require(key in keys, "Unexpected funding verifier fixture key.")
+    result = stack.sql("backend-db", "runtime", f"""
+        SELECT count(l.id), coalesce(sum(CASE l.entry_type WHEN 'DEBIT' THEN -l.amount ELSE l.amount END),0)
+        FROM funding_operations f LEFT JOIN funding_ledger_entries l ON l.operation_id=f.id
+        WHERE f.idempotency_key='{key}'
+    """)
+    require(result == expected, "Controlled funding operation has unexpected ledger postings.")
+
+
+def prepare_withdrawal_wallet(stack, api, report):
+    user = {"email": "smoke-metrics@example.test", "password": secrets.token_urlsafe(24)}
+    api.request("/api/auth/register", 201, {**user, "fullName": "Synthetic Metrics Wallet"})
+    token = api.login(user)
+    before = backend_scrape(stack)
+    deposit = api.request("/api/deposits", 201, {"amount": 1000,
+                          "idempotencyKey": "smoke-metrics-deposit"}, token)
+    path = "/api/funding/" + deposit["reference"]
+    wait_for(lambda: api.request(path, token=token)["status"] == "COMPLETED", 45,
+             "Controlled metrics deposit did not settle.")
+    funding_ledger(stack, "smoke-metrics-deposit", "2|0")
+    withdrawal_wallet(api, token, 1000, 0)
+    after = backend_scrape(stack)
+    verify_completed_funding(before, after, "deposit", api.request(path, token=token), report)
+    refund = api.request(path + "/refunds", 201, {"amount": 250,
+                         "idempotencyKey": "smoke-metrics-refund"}, token)
+    refund_path = "/api/refunds/" + refund["reference"]
+    wait_for(lambda: api.request(refund_path, token=token)["status"] == "COMPLETED", 45,
+             "Controlled metrics refund did not settle.")
+    withdrawal_wallet(api, token, 750, 0)
+    funding_ledger(stack, "smoke-metrics-refund", "2|0")
+    # The funding owner view includes the authoritative creation/resolution timestamps.
+    completed = api.request("/api/funding/" + refund["reference"], token=token)
+    verify_completed_funding(after, backend_scrape(stack), "refund", completed, report)
+    return token
+
+
+def remaining(deadline):
+    return max(0, deadline - time.monotonic())
+
+
+def wait_withdrawal_snapshot(stack, not_before, pending, deadline, report):
+    def observed():
+        text = backend_scrape(stack)
+        try:
+            verify_withdrawal_snapshot(text, now=time.time(), not_before=not_before, pending=pending)
+            return True
+        except AssertionError:
+            return False
+    wait_for(observed, remaining(deadline),
+             f"No current withdrawal snapshot for expected pending count {pending}.")
+    report(f"Fresh database withdrawal snapshot: pending={pending}, unknown=0, oldest_unknown_age=0.")
+
+
+def create_restart_withdrawal(stack, api, token, report):
+    # Only the disposable provider's supported fixture outcome is delayed.
+    # Recovery workers, expiry rules and request deadlines stay active.
+    with (stack.work / "compose.env").open("a") as env_file:
+        env_file.write("GATEWAY_SCENARIO=DELAYED\nGATEWAY_DELAY=PT120S\n")
+    stack.call("up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "180", "gateway", timeout=210)
+    before = backend_scrape(stack)
+    started = int(time.time())
+    deadline = time.monotonic() + 180
+    operation = api.request("/api/withdrawals", 201, {"amount": 200,
+                            "idempotencyKey": "smoke-metrics-withdrawal"}, token)
+    require(operation["status"] == "PENDING" and operation["withdrawalState"] == "AWAITING_DISPATCH",
+            "Withdrawal request did not return its committed reservation.")
+    path = "/api/funding/" + operation["reference"]
+    withdrawal_wallet(api, token, 750, 200)
+    funding_ledger(stack, "smoke-metrics-withdrawal", "0|0")
+    verify_reservation(before, backend_scrape(stack), report)
+    wait_for(lambda: api.request(path, token=token).get("withdrawalState") == "PROCESSING",
+             min(45, remaining(deadline)), "Controlled withdrawal did not reach PROCESSING.")
+    assert_delta(before, backend_scrape(stack), TRANSITIONS, 1, report,
+                 kind="withdrawal", outcome="dispatched")
+    wait_withdrawal_snapshot(stack, started, 1, deadline, report)
+    require(api.request(path, token=token).get("withdrawalState") == "PROCESSING",
+            "Withdrawal was not nonterminal at the restart boundary.")
+    return path, deadline, process_start(before)
+
+
+def verify_reconstructed_withdrawal(text, previous_process, restarted, now):
+    require(process_start(text) > previous_process, "Expected a new backend process after restart.")
+    require(scrape_sample(text, TRANSITIONS, optional=True, kind="withdrawal", outcome="reserved") is None,
+            "The process-local reservation counter did not reset after restart.")
+    verify_withdrawal_snapshot(text, now=now, not_before=restarted, pending=1)
+
+
+def verify_withdrawal_restart(stack, api, token, path, restarted, deadline, previous_process, report):
+    state = api.request(path, token=token)
+    require(state.get("withdrawalState") == "PROCESSING" and state["status"] == "PENDING",
+            "Controlled withdrawal did not survive restart as a nonterminal row.")
+    withdrawal_wallet(api, token, 750, 200)
+    funding_ledger(stack, "smoke-metrics-withdrawal", "0|0")
+    wait_withdrawal_snapshot(stack, restarted, 1, deadline, report)
+    before = backend_scrape(stack)
+    verify_reconstructed_withdrawal(before, previous_process, restarted, time.time())
+    wait_for(lambda: api.request(path, token=token)["status"] == "COMPLETED",
+             remaining(deadline), "Delayed withdrawal did not settle within the verification budget.")
+    completed = api.request(path, token=token)
+    withdrawal_wallet(api, token, 550, 0)
+    funding_ledger(stack, "smoke-metrics-withdrawal", "2|0")
+    verify_completed_funding(before, backend_scrape(stack), "withdrawal", completed, report)
+    report("Restart reconstructed one persisted pending withdrawal; its subsequent settlement posted once.")
 
 
 def run_browser(browser, fixture):
@@ -306,6 +439,163 @@ LEDGER = {
         WHERE t.idempotency_key IN ('smoke-transfer','smoke-insufficient')
     """,
 }
+
+
+def private_management_get(stack, service, pem, url):
+    return stack.call("exec", "-T", service, "sh", "-c",
+                      'exec curl -fsS --max-time 5 --cacert "$1" '
+                      '-H "Authorization: Bearer $FINWALLET_MANAGEMENT_TOKEN" "$2"',
+                      "sh", pem, url)
+
+
+def scrape_sample(exposition, name, *, optional=False, **labels):
+    require(isinstance(exposition, str) and exposition.strip(), f"Missing scrape for {name}.")
+    expected = dict(labels)
+    values = []
+    for line in exposition.splitlines():
+        match = re.fullmatch(re.escape(name) + r'(?:\{(.*?)\})? ([^ ]+)(?: [^ ]+)?', line)
+        if not match:
+            continue
+        tags = dict(re.findall(r'(\w+)="([^"]*)"', match[1] or ""))
+        if tags == expected:
+            values.append(float(match[2]))
+    if not values and optional:
+        return None
+    require(len(values) == 1, f"Expected one financial sample for {name}.")
+    return values[0]
+
+
+def backend_scrape(stack):
+    text = private_management_get(stack, "backend", "/trust/backend.pem",
+                                  "https://localhost:9091/actuator/prometheus")
+    require("example.test" not in text and "smoke-deposit" not in text,
+            "A deployment canary appeared in financial metrics.")
+    return text
+
+
+TRANSITIONS = "finwallet_financial_transitions_total"
+ATTEMPTS = "finwallet_transfer_attempts_total"
+PROVIDER = "finwallet_provider_verification_total"
+RECEIPTS = "finwallet_provider_receipts_total"
+AGE = "finwallet_funding_settlement_age_seconds"
+SNAPSHOT = "finwallet_withdrawals_snapshot_timestamp_seconds"
+
+
+def finite_sample(text, name, *, lazy=False, **labels):
+    value = scrape_sample(text, name, optional=lazy, **labels)
+    # Only explicitly lazy counter/timer series may be absent at baseline.
+    if value is None:
+        return 0
+    require(math.isfinite(value) and value >= 0, f"Invalid nonnegative sample for {name}.")
+    return value
+
+
+def process_start(text):
+    started = finite_sample(text, "process_start_time_seconds")
+    require(started > 0, "Missing process start evidence.")
+    return started
+
+
+def assert_delta(before, after, name, expected, report, *, known_baseline=False, **labels):
+    require(process_start(before) == process_start(after), "Process restarted during a financial comparison.")
+    initial = finite_sample(before, name, lazy=not known_baseline, **labels)
+    final = finite_sample(after, name, **labels)
+    delta = final - initial
+    report(f"Financial metric {name} {labels}: baseline={initial:g} post={final:g} "
+           f"expected_delta={expected:g} actual_delta={delta:g}.")
+    require(delta == expected, f"Unexpected financial metric delta for {name} {labels}.")
+
+
+def verify_transfer_metrics(before, posted, replayed, report):
+    assert_delta(before, posted, TRANSITIONS, 1, report, kind="transfer", outcome="posted")
+    assert_delta(posted, replayed, TRANSITIONS, 0, report, known_baseline=True, kind="transfer", outcome="posted")
+    assert_delta(posted, replayed, TRANSITIONS, 1, report, kind="transfer", outcome="replayed")
+    assert_delta(before, posted, ATTEMPTS, 1, report)
+    assert_delta(posted, replayed, ATTEMPTS, 1, report, known_baseline=True)
+
+
+def verify_completed_funding(before, after, kind, operation, report):
+    established = kind != "withdrawal"
+    assert_delta(before, after, TRANSITIONS, 1, report, known_baseline=established,
+                 kind=kind, outcome="settled")
+    for outcome in ("attempt", "verified"):
+        assert_delta(before, after, PROVIDER, 1, report, known_baseline=established, outcome=outcome)
+    labels = {"kind": kind, "outcome": "settled"}
+    assert_delta(before, after, AGE + "_count", 1, report, known_baseline=established, **labels)
+    initial = finite_sample(before, AGE + "_sum", lazy=not established, **labels)
+    final = finite_sample(after, AGE + "_sum", **labels)
+    age = final - initial
+    duration = (datetime.fromisoformat(operation["resolvedAt"])
+                - datetime.fromisoformat(operation["createdAt"])).total_seconds()
+    report(f"Financial settlement age {kind}: new_sample_seconds={age:g} persisted_seconds={duration:g}.")
+    require(age >= 0 and duration >= 0 and math.isclose(age, duration, abs_tol=0.001),
+            f"Settlement age does not match the persisted lifecycle for {kind}.")
+
+
+def verify_reservation(before, after, report):
+    assert_delta(before, after, TRANSITIONS, 1, report, kind="withdrawal", outcome="reserved")
+    # An unobserved terminal counter stays absent until its first committed event.
+    prior = finite_sample(before, TRANSITIONS, lazy=True, kind="withdrawal", outcome="settled")
+    current = finite_sample(after, TRANSITIONS, lazy=True, kind="withdrawal", outcome="settled")
+    require(current == prior, "A reservation changed the withdrawal settlement counter.")
+
+
+def verify_withdrawal_snapshot(text, *, now, not_before, pending):
+    timestamp = finite_sample(text, SNAPSHOT)
+    require(not_before <= timestamp <= now and now - timestamp < 120, "Withdrawal snapshot is stale.")
+    require(finite_sample(text, "finwallet_withdrawals_pending") == pending
+            and finite_sample(text, "finwallet_withdrawals_unknown") == 0
+            and finite_sample(text, "finwallet_withdrawals_oldest_unknown_age_seconds") == 0
+            and finite_sample(text, "finwallet_withdrawals_snapshot_truncated") == 0,
+            "Withdrawal snapshot differs from the controlled database state.")
+    return timestamp
+
+
+def verify_reconciliation_metrics(before, after, not_before, report):
+    require(math.isnan(scrape_sample(before, "finwallet_reconciliation_discrepancies")),
+            "Reconciliation gauge was already initialized in the new process.")
+    assert_delta(before, after, "finwallet_reconciliation_execution_seconds_count", 1, report, outcome="clean")
+    require(finite_sample(after, "finwallet_reconciliation_discrepancies") == 0
+            and finite_sample(after, "finwallet_reconciliation_last_success_timestamp_seconds") >= not_before
+            and finite_sample(after, "finwallet_reconciliation_last_clean_timestamp_seconds") >= not_before,
+            "The completed reconciliation did not publish fresh zero-discrepancy evidence.")
+    report("Private financial metrics: fresh zero-discrepancy report and execution delta verified.")
+
+
+def verify_private_management(stack, api, report):
+    api.request("/actuator/prometheus", 403, decode=False)
+    for name, port, pem, health, metrics in (
+        ("backend", 9091, "/trust/backend.pem",
+         ("/actuator/health/liveness", "/actuator/health/readiness"), "/actuator/prometheus"),
+        ("gateway", 9092, "/trust/gateway.pem", ("/health/live", "/health/ready"), "/metrics"),
+    ):
+        base = f"https://localhost:{port}"
+        curl = ["curl", "-sS", "--max-time", "5", "--cacert", pem]
+        require(stack.call("exec", "-T", name, *curl, "-o", "/dev/null", "-w", "%{http_code}",
+                           base + metrics) == "403", f"{name} accepted an unauthenticated scrape.")
+        for path in (*health, metrics):
+            text = private_management_get(stack, name, pem, base + path)
+            if path == metrics:
+                required = (("http_server_requests_seconds_bucket", "jvm_memory_used_bytes",
+                             "hikaricp_connections_active", "finwallet_gateway_request_seconds_count",
+                             "lettuce_seconds_count", "process_uptime_seconds", "tasks_scheduled_execution_seconds_count")
+                            if name == "backend" else
+                            ("finwallet_gateway_http_server_seconds_count", "finwallet_gateway_scheduled_seconds_count",
+                             "finwallet_gateway_request_seconds_count", "jvm_memory_used_bytes"))
+                require(all(marker in text for marker in required), f"{name} scrape lacked required technical meters.")
+                require("example.test" not in text and "smoke-deposit" not in text,
+                        f"{name} exposed a deployment canary in the scrape.")
+            else:
+                require(text in ("", '{"status":"UP"}'), f"{name} health response disclosed details.")
+        peer = "gateway" if name == "backend" else "backend"
+        try:
+            stack.call("exec", "-T", peer, *curl, f"https://{name}:{port}" + metrics)
+        except subprocess.CalledProcessError as error:
+            require(error.returncode == 7, f"{name} management isolation probe failed unexpectedly.")
+        else:
+            raise AssertionError(f"{name} management is reachable from the other service.")
+    report("Private management: both authenticated HTTPS scrapes and liveness/readiness passed; "
+           "unauthenticated, application listener and peer-network access denied.")
 
 
 def verify_topology(stack, report):
@@ -502,6 +792,9 @@ def main():
             report("Observed deployed backend PostgreSQL sessions as finwallet_runtime after financial posting "
                    f"in {time.monotonic() - started:.1f}s.")
 
+            stage = "private management health, isolation and metrics"
+            verify_private_management(stack, api, report)
+
             stage = "compiled BFF HTTPS and release policy"
             root, cert, key = certificates(work)
             upstream = api.url + "/api"
@@ -520,7 +813,10 @@ def main():
             bff_since = datetime.now(UTC).isoformat()
             started = time.monotonic()
             with bff(artifact, upstream, upstream_ca, cert, key, work / "bff.log") as url:
-                await_http(Api(url, root), "/login", 200)
+                bff_api = Api(url, root)
+                await_http(bff_api, "/login", 200)
+                bff_api.request("/actuator/prometheus", 404, decode=False)
+                report("Browser-facing BFF does not serve the management scrape route.")
                 fixture = work / "browser.json"
                 fixture.write_text(json.dumps(dict(url=url, ca=str(root), sender=sender, recipient=recipient, upstream=upstream)))
                 try:
@@ -549,9 +845,16 @@ def main():
             stage = "BFF response correlation"
             verify_bff_correlation(stack, bff_since, work / "bff.log", report)
 
+            stage = "controlled refund metric deltas"
+            withdrawal_token = prepare_withdrawal_wallet(stack, api, report)
             stage = "restart, migration rerun and reconciliation"
             for name in ("backend-migrate", "gateway-migrate"):
                 stack.call("run", "--rm", "--no-deps", name, timeout=90)
+            stage = "withdrawal reservation and snapshot"
+            withdrawal_path, withdrawal_deadline, previous_process = create_restart_withdrawal(
+                stack, api, withdrawal_token, report)
+            stage = "restart and withdrawal snapshot reconstruction"
+            restarted = int(time.time())
             stack.call("restart", "backend", "gateway", timeout=60)
             wait_for(lambda: all(stack.statuses().get(name, ("", "", 1))[1] == "healthy"
                                  for name in ("backend", "gateway")), 180, "Services did not recover after restart.")
@@ -562,10 +865,16 @@ def main():
                 require(stack.sql(db, "migration", schema_query) == expected, "Migration history changed after rerun.")
             api.balance(sender_token, 675)
             api.balance(recipient_token, 325)
+            verify_withdrawal_restart(stack, api, withdrawal_token, withdrawal_path, restarted,
+                                      withdrawal_deadline, previous_process, report)
+            stage = "authoritative reconciliation and financial metrics"
+            before_reconciliation = backend_scrape(stack)
+            reconcile_started = int(time.time())
             reconciled = api.request("/api/admin/reconciliation", token=admin_token)
             require(reconciled["status"] == "PASS" and reconciled["discrepancyCount"] == 0,
                     "Administrator reconciliation reported a discrepancy.")
             report("Migration rerun and service restart preserved histories and balances; reconciliation PASS, 0 discrepancies.")
+            verify_reconciliation_metrics(before_reconciliation, backend_scrape(stack), reconcile_started, report)
             result = 0
         except (AssertionError, OSError, subprocess.SubprocessError, ValueError, KeyError, KeyboardInterrupt) as error:
             reason = str(error) if isinstance(error, AssertionError) else type(error).__name__

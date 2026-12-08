@@ -138,3 +138,11 @@ No service processes were started to produce new metrics or benchmark overhead i
 ### Feature 19.2 deployment follow-up
 
 The [Feature 19.2A correction report](feature-19-2a-correlation-correction.md) documents the deployed log collection defect and planned corrective verification. Feature 19.3 remains on hold until deployment acceptance is demonstrated.
+
+### Feature 19.3 application metrics
+
+The [application metrics verification report](feature-19-3-application-metrics-verification.md) records the private management contract, technical meter inventory and verification limits. The next phase owns financial business metrics.
+
+### Feature 19.4 financial metrics
+
+The [financial operational metrics report](feature-19-4-financial-metrics-verification.md) records the implemented meter names, transaction outcomes and snapshot accuracy limits. In particular, controller request observations and committed lifecycle counters have separate denominators. The direct-withdrawal gauges use existing indexes and a bounded refresh. Grafana, alerting and financial-volume analysis remain separate work.

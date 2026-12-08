@@ -1,5 +1,6 @@
 package finwallet_api.funding.service;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
@@ -25,6 +26,7 @@ import finwallet_api.funding.repository.WithdrawalQueries;
 import finwallet_api.wallet.entity.Wallet;
 import finwallet_api.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -51,11 +53,13 @@ public class FundingSettlementService {
     private final WithdrawalQueries queries;
     private final WithdrawalProperties settings;
     private final AuditService audit;
+    private final FinancialMetrics metrics;
 
     public FundingSettlementService(FundingOperationRepository operations, WalletRepository wallets,
                                     FundingJournalRepository journal, List<PaymentProvider> providers,
                                     WithdrawalQueries queries, WithdrawalProperties settings, AuditService audit,
-                                    FundingProviderEventRepository events, PlatformTransactionManager transactions) {
+                                    FundingProviderEventRepository events, PlatformTransactionManager transactions,
+                                    FinancialMetrics metrics) {
         this.operations = operations;
         this.wallets = wallets;
         this.journal = journal;
@@ -63,6 +67,7 @@ public class FundingSettlementService {
         this.queries = queries;
         this.settings = settings;
         this.audit = audit;
+        this.metrics = metrics;
         this.events = events;
         this.writeTransaction = new TransactionTemplate(transactions);
         writeTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -91,17 +96,27 @@ public class FundingSettlementService {
             throw new FundingStateConflictException("Funding provider is unavailable for this operation");
         }
 
-        Confirmation confirmation = provider.verify(instruction, evidence);
+        metrics.verification(FinancialMetrics.ProviderResult.attempt);
+        Confirmation confirmation;
+        try {
+            confirmation = provider.verify(instruction, evidence);
+        } catch (RuntimeException failure) {
+            metrics.verification(FinancialMetrics.ProviderResult.error);
+            throw failure;
+        }
         if (simulation && confirmation != null && confirmation.verification() == Verification.UNAVAILABLE) {
+            metrics.verification(FinancialMetrics.ProviderResult.unavailable);
             FundingResponse response = writeTransaction.execute(status -> simulateTimeout(original, instruction));
             emit(Origin.backend, LogEvent.settlement, Operation.settle, Result.unresolved, started, null);
             return response;
         }
         if (!matches(instruction, confirmation)) {
+            metrics.verification(FinancialMetrics.ProviderResult.rejected);
             emit(Origin.backend, LogEvent.provider_verification, Operation.verify, Result.rejected, started, null);
             throw new FundingStateConflictException("Provider evidence could not be verified against the instruction");
         }
 
+        metrics.verification(FinancialMetrics.ProviderResult.verified);
         FundingResponse response;
         try {
             response = writeTransaction.execute(status -> applyConfirmation(original, instruction, confirmation, simulation));
@@ -147,8 +162,10 @@ public class FundingSettlementService {
         Decision decision = decide(operation, target, notDispatched);
         var receipt = events.record(instruction.providerId(), operation.getReference(), confirmation, decision);
         if (receipt.decision() == Decision.CONFLICT) {
+            metrics.receipt(FinancialMetrics.ProviderResult.conflict);
             return null;
         }
+        if (!receipt.inserted()) metrics.receipt(FinancialMetrics.ProviderResult.duplicate);
         if (!receipt.inserted() || receipt.decision() == Decision.ACKNOWLEDGED) {
             return FundingResponse.from(operation);
         }
@@ -159,6 +176,9 @@ public class FundingSettlementService {
         if (awaiting) {
             markDispatched(wallet, operation, now);
         }
+        metrics.transition(FinancialMetrics.kind(operation), target == FundingStatus.COMPLETED
+                        ? FinancialMetrics.Transition.settled : FinancialMetrics.Transition.definitive_failure,
+                Duration.between(operation.getCreatedAt(), now));
         applyWalletEffect(wallet, operation, target, now);
         operation.resolve(target, confirmation.eventId(), now);
         if (target == FundingStatus.COMPLETED) {
@@ -250,7 +270,10 @@ public class FundingSettlementService {
     @Transactional(isolation = Isolation.READ_COMMITTED, propagation = Propagation.REQUIRES_NEW)
     public boolean claimForDispatch(String reference) {
         Wallet wallet = lockWallet(walletId(reference));
-        return markDispatched(wallet, getOperation(wallet, reference), queries.now());
+        var operation = getOperation(wallet, reference);
+        boolean dispatched = markDispatched(wallet, operation, queries.now());
+        if (dispatched) metrics.transition(FinancialMetrics.kind(operation), FinancialMetrics.Transition.dispatched);
+        return dispatched;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, propagation = Propagation.REQUIRES_NEW)
@@ -311,11 +334,14 @@ public class FundingSettlementService {
         wallet.release(operation.getAmount());
         wallet.setUpdatedAt(now);
         operation.cancel(now);
+        metrics.transition(FinancialMetrics.kind(operation), actorId == null
+                ? FinancialMetrics.Transition.expired : FinancialMetrics.Transition.cancelled);
         audit.withdrawalCancelled(operation.getReference(), actorId);
     }
 
     private void requireReview(FundingOperation operation, OffsetDateTime now) {
         operation.requireReview(now);
+        metrics.transition(FinancialMetrics.kind(operation), FinancialMetrics.Transition.review_required);
         audit.withdrawalRequiresReview(operation.getReference());
     }
 

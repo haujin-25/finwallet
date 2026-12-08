@@ -1,5 +1,6 @@
 package finwallet_api.funding;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import finwallet_api.common.security.JwtService;
 import finwallet_api.funding.dto.FundingRequest;
 import finwallet_api.funding.dto.FundingResponse;
@@ -44,6 +45,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 class WithdrawalLifecycleIntegrationTest {
+
+    @Autowired private MeterRegistry meters;
+
+    private double transitionCount(String kind, String outcome) {
+        var meter = meters.find("finwallet.financial.transitions").tags("kind", kind, "outcome", outcome).counter();
+        return meter == null ? 0 : meter.count();
+    }
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private JwtService jwt;
@@ -101,6 +109,8 @@ class WithdrawalLifecycleIntegrationTest {
 
     @Test
     void cancellationIsOwnerScopedAndIdempotent() throws Exception {
+        double reserved = transitionCount("withdrawal", "reserved");
+        double cancelled = transitionCount("withdrawal", "cancelled");
         var withdrawal = withdraw();
         String path = "/api/withdrawals/" + withdrawal.reference() + "/cancel";
         mvc.perform(post(path).header("Authorization", admin.bearer())).andExpect(status().isNotFound());
@@ -110,11 +120,15 @@ class WithdrawalLifecycleIntegrationTest {
                     .andExpect(jsonPath("$.withdrawalState").value("CANCELLED"));
         }
         assertCancelled(withdrawal);
+        assertThat(transitionCount("withdrawal", "reserved") - reserved).isEqualTo(1);
+        assertThat(transitionCount("withdrawal", "cancelled") - cancelled).isEqualTo(1);
         assertThat(audits(withdrawal, "WITHDRAWAL_CANCELLED")).isOne();
     }
 
     @Test
     void processingDeadlineEscalatesWithoutReleasingAndLateEvidenceSettlesFrozenWallet() throws Exception {
+        double review = transitionCount("withdrawal", "review_required");
+        double settled = transitionCount("withdrawal", "settled");
         var withdrawal = withdraw();
         assertThat(settlement.claimForDispatch(withdrawal.reference())).isTrue();
         assertThat(settlement.claimForDispatch(withdrawal.reference())).isFalse();
@@ -151,6 +165,8 @@ class WithdrawalLifecycleIntegrationTest {
                 .isInstanceOf(FundingStateConflictException.class);
         assertBalances(800, 0);
         assertThat(entries(withdrawal)).isEqualTo(2);
+        assertThat(transitionCount("withdrawal", "review_required") - review).isEqualTo(1);
+        assertThat(transitionCount("withdrawal", "settled") - settled).isEqualTo(1);
         assertThat(audits(withdrawal, "WITHDRAWAL_SETTLED")).isOne();
         assertThat(reconciliation.reconcile().discrepancies()).isEmpty();
         mvc.perform(get("/api/admin/withdrawals/review").header("Authorization", admin.bearer()))

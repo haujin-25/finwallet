@@ -7,8 +7,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import org.slf4j.MDC;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import static org.springframework.transaction.support.TransactionSynchronization.*;
 import tools.jackson.databind.json.JsonMapper;
 
 public final class OperationalLog {
@@ -71,21 +70,11 @@ public final class OperationalLog {
     }
 
     public static void afterCompletion(LogEvent event, Operation operation, Result outcome, long started) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
-        try {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCompletion(int status) {
-                    emit(Origin.backend, event, operation, switch (status) {
-                        case STATUS_COMMITTED -> outcome;
-                        case STATUS_ROLLED_BACK -> Result.rolled_back;
-                        default -> Result.failed;
-                    }, started, null);
-                }
-            });
-        } catch (RuntimeException ignored) {
-            // Transaction synchronization is diagnostic only.
-        }
+        TransactionCompletion.observe(status -> emit(Origin.backend, event, operation, switch (status) {
+            case STATUS_COMMITTED -> outcome;
+            case STATUS_ROLLED_BACK -> Result.rolled_back;
+            default -> Result.failed;
+        }, started, null));
     }
 
     static void write(Consumer<String> sink, Origin service, LogEvent event, Operation operation,

@@ -1,5 +1,6 @@
 package finwallet_api.transfer.controller;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.audit.dto.AuditEvent.Reason;
 import finwallet_api.audit.service.AuditService;
@@ -30,10 +31,12 @@ public class TransferController {
     private final TransferService transferService;
 
     private final AuditService audit;
+    private final FinancialMetrics metrics;
 
-    public TransferController(TransferService transferService, AuditService audit) {
+    public TransferController(TransferService transferService, AuditService audit, FinancialMetrics metrics) {
         this.transferService = transferService;
         this.audit = audit;
+        this.metrics = metrics;
     }
 
     @PostMapping
@@ -43,6 +46,7 @@ public class TransferController {
     ) {
         UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
         long started = System.nanoTime();
+        metrics.transferAttempt();
         TransferResponse response;
         try {
             response = transferService.transfer(principal.id(), request);
@@ -51,14 +55,21 @@ public class TransferController {
             try {
                 reason = rejectionReason(rejection);
             } catch (RuntimeException unexpected) {
+                metrics.transferRequest(FinancialMetrics.RequestResult.failed, started);
                 emit(Origin.backend, LogEvent.transfer, Operation.post_transfer, Result.failed, started, null);
                 throw unexpected;
             }
             emit(Origin.backend, LogEvent.transfer, Operation.post_transfer,
                     reason == Reason.IDEMPOTENCY_CONFLICT ? Result.conflict : Result.rejected, started, null);
+            metrics.transferRequest(switch (reason) {
+                case IDEMPOTENCY_CONFLICT -> FinancialMetrics.RequestResult.conflict;
+                case INSUFFICIENT_FUNDS -> FinancialMetrics.RequestResult.insufficient_funds;
+                default -> FinancialMetrics.RequestResult.rejected;
+            }, started);
             audit.transferRejected(principal.id(), reason);
             throw rejection;
         }
+        metrics.transferRequest(FinancialMetrics.RequestResult.accepted, started);
         // Return 201 for new transfers; idempotent replays from existing DB record also return 201
         // (the client already received 201 on the original request; replays are indistinguishable)
         return ResponseEntity.status(HttpStatus.CREATED).body(response);

@@ -1,37 +1,29 @@
 package finwallet_api.common.security;
 
-import javax.sql.DataSource;
+import org.springframework.boot.availability.ApplicationAvailability;
+import org.springframework.boot.availability.ReadinessState;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.dao.DataAccessException;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @ConditionalOnProperty(name = "finwallet.local-readiness-enabled", havingValue = "true")
 class LocalReadinessController {
+    private final FinwalletDependenciesHealth dependencies;
 
-    private final JdbcTemplate jdbc;
-    private final RedisConnectionFactory redis;
+    private final ApplicationAvailability availability;
 
-    LocalReadinessController(DataSource database, RedisConnectionFactory redis) {
-        jdbc = new JdbcTemplate(database);
-        jdbc.setQueryTimeout(2);
-        this.redis = redis;
+    LocalReadinessController(FinwalletDependenciesHealth dependencies, ApplicationAvailability availability) {
+        this.dependencies = dependencies;
+        this.availability = availability;
     }
 
     @GetMapping("/health/ready")
     ResponseEntity<Void> readiness() {
-        try (var connection = redis.getConnection()) {
-            jdbc.queryForList("SELECT 1 FROM wallets LIMIT 0");
-            if ("PONG".equals(connection.ping())) {
-                return ResponseEntity.ok().build();
-            }
-        } catch (DataAccessException unavailable) {
-            return ResponseEntity.status(503).build();
-        }
-        return ResponseEntity.status(503).build();
+        return availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC
+                && Status.UP.equals(dependencies.health().getStatus())
+                ? ResponseEntity.ok().build() : ResponseEntity.status(503).build();
     }
 }

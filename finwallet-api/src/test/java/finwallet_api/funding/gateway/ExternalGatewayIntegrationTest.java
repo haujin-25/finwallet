@@ -1,5 +1,6 @@
 package finwallet_api.funding.gateway;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import finwallet_api.common.security.JwtService;
 import finwallet_api.funding.service.WithdrawalSweep;
 import finwallet_api.reconciliation.repository.FundingReconciliationRepository;
@@ -56,6 +57,13 @@ class ExternalGatewayIntegrationTest {
     @Value("${spring.datasource.url}") private String database;
     @Value("${spring.datasource.username}") private String username;
     @Value("${spring.datasource.password:}") private String password;
+    @Autowired private MeterRegistry meters;
+
+    private double transitionCount(String kind, String outcome) {
+        var meter = meters.find("finwallet.financial.transitions").tags("kind", kind, "outcome", outcome).counter();
+        return meter == null ? 0 : meter.count();
+    }
+
     @Autowired private JdbcTemplate jdbc;
     @Autowired private JwtService jwt;
     @Autowired private GatewayDispatch dispatch;
@@ -152,6 +160,10 @@ class ExternalGatewayIntegrationTest {
 
     @Test
     void duplicateInitiationAndDeliveryCreateOnePaymentAndOneBalancedPosting() throws Exception {
+        double settled = transitionCount("deposit", "settled");
+        double replayed = transitionCount("deposit", "replayed");
+        var duplicates = meters.counter("finwallet.provider.receipts", "outcome", "duplicate");
+        double initialDuplicates = duplicates.count();
         scenario.set(Scenario.DUPLICATE);
         String reference = fund("deposits", 1000, "deposit");
         assertThat(fund("deposits", 1000, "deposit")).isEqualTo(reference);
@@ -174,6 +186,9 @@ class ExternalGatewayIntegrationTest {
         assertThat(journalLegs(reference)).isEqualTo(2);
         assertActivity("DEPOSIT", reference, "INCOMING");
         assertThat(receipts(reference)).containsExactly("APPLIED");
+        assertThat(transitionCount("deposit", "settled") - settled).isEqualTo(1);
+        assertThat(transitionCount("deposit", "replayed") - replayed).isEqualTo(1);
+        assertThat(duplicates.count() - initialDuplicates).isEqualTo(1);
         assertThat(providerDb.queryForObject("SELECT count(*) FROM gateway_webhook_outbox WHERE delivered_at IS NOT NULL",
                 Long.class)).isEqualTo(2);
     }
@@ -552,6 +567,8 @@ class ExternalGatewayIntegrationTest {
 
     @Test
     void refundRollbackRetainsReservationAndCanRetryTheSameEvidence() throws Exception {
+        double settled = transitionCount("refund", "settled");
+        double rolledBack = transitionCount("refund", "rolled_back");
         String original = seedDeposit();
         String reference = refund(original, 200, "rollback-refund");
         dispatch.dispatchDue();
@@ -564,6 +581,8 @@ class ExternalGatewayIntegrationTest {
             assertThat(receipts(reference)).isEmpty();
             assertThat(journalLegs(reference)).isZero();
             assertBalances(1000, 200);
+            assertThat(transitionCount("refund", "settled")).isEqualTo(settled);
+            assertThat(transitionCount("refund", "rolled_back") - rolledBack).isEqualTo(1);
         } finally {
             jdbc.execute("ALTER TABLE audit_events DROP CONSTRAINT gateway_refund_rollback_test");
         }
@@ -573,6 +592,7 @@ class ExternalGatewayIntegrationTest {
         assertThat(refundStatus(reference)).isEqualTo("COMPLETED");
         assertThat(journalLegs(reference)).isEqualTo(2);
         assertBalances(800, 0);
+        assertThat(transitionCount("refund", "settled") - settled).isEqualTo(1);
     }
 
     private String seedDeposit() throws Exception {

@@ -148,6 +148,8 @@ jobs:
           bun-version: '1.4.4'
       - name: Verify deployment correlation evidence fixtures
         run: python3 -B -m unittest discover -s finwallet-api/scripts/ci -p deployment_correlation_test.py
+      - name: Verify financial metric evidence fixtures
+        run: python3 -B -m unittest discover -s finwallet-api/scripts/ci -p deployment_financial_metrics_test.py
       - name: Compile production Node BFF
         working-directory: finwallet-frontend
         run: |

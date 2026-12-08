@@ -1,5 +1,6 @@
 package finwallet_api.funding.service;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import static finwallet_api.common.observability.OperationalLog.*;
 
 import finwallet_api.audit.service.AuditService;
@@ -34,15 +35,17 @@ public class RefundService {
     private final WithdrawalProperties timeouts;
     private final GatewaySettings gateway;
     private final AuditService audit;
+    private final FinancialMetrics metrics;
 
     RefundService(FundingOperationRepository operations, WalletRepository wallets, WithdrawalQueries clock,
-                  WithdrawalProperties timeouts, GatewaySettings gateway, AuditService audit) {
+                  WithdrawalProperties timeouts, GatewaySettings gateway, AuditService audit, FinancialMetrics metrics) {
         this.operations = operations;
         this.wallets = wallets;
         this.clock = clock;
         this.timeouts = timeouts;
         this.gateway = gateway;
         this.audit = audit;
+        this.metrics = metrics;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -85,6 +88,7 @@ public class RefundService {
             if (replay.get().getAmount() != input.amount()) {
                 throw new IdempotencyConflictException("Refund idempotency key already used with a different amount");
             }
+            metrics.transition(FinancialMetrics.Kind.refund, FinancialMetrics.Transition.replayed);
             afterCompletion(LogEvent.refund, Operation.create_refund, Result.replay, started);
             return RefundResponse.from(replay.get(), reference, now);
         }
@@ -113,6 +117,8 @@ public class RefundService {
                 now.plus(timeouts.reservationTimeout()), now.plus(timeouts.processingTimeout()));
         operations.save(refund);
         audit.refundRequested(refund.getReference(), actor);
+        metrics.transition(FinancialMetrics.Kind.refund, type == FundingType.DEPOSIT
+                ? FinancialMetrics.Transition.reserved : FinancialMetrics.Transition.requested);
         afterCompletion(LogEvent.refund, Operation.create_refund, Result.committed, started);
         return RefundResponse.from(refund, reference, now);
     }

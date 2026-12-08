@@ -1,5 +1,6 @@
 package finwallet_api.funding.service;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import static finwallet_api.common.observability.OperationalLog.*;
 
 import finwallet_api.common.exception.CurrencyMismatchException;
@@ -37,16 +38,18 @@ public class FundingService {
     private final WithdrawalProperties withdrawals;
     private final Environment environment;
     private final GatewaySettings gateway;
+    private final FinancialMetrics metrics;
 
     public FundingService(FundingOperationRepository operations, WalletRepository wallets,
                           WithdrawalQueries queries, WithdrawalProperties withdrawals, Environment environment,
-                          GatewaySettings gateway) {
+                          GatewaySettings gateway, FinancialMetrics metrics) {
         this.operations = operations;
         this.wallets = wallets;
         this.queries = queries;
         this.withdrawals = withdrawals;
         this.environment = environment;
         this.gateway = gateway;
+        this.metrics = metrics;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -64,6 +67,7 @@ public class FundingService {
                     || !Objects.equals(original.getDescription(), request.description())) {
                 throw new IdempotencyConflictException("Idempotency key already used for a different funding request");
             }
+            metrics.transition(FinancialMetrics.kind(original), FinancialMetrics.Transition.replayed);
             afterCompletion(LogEvent.funding, Operation.create_funding, Result.replay, started);
             return FundingResponse.from(original);
         }
@@ -92,6 +96,8 @@ public class FundingService {
             wallet.reserve(request.amount());
             wallet.setUpdatedAt(now);
         }
+        metrics.transition(FinancialMetrics.kind(operation), type == FundingType.WITHDRAWAL
+                ? FinancialMetrics.Transition.reserved : FinancialMetrics.Transition.requested);
         afterCompletion(LogEvent.funding, Operation.create_funding, Result.committed, started);
         return FundingResponse.from(operations.save(operation));
     }

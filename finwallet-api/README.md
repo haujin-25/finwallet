@@ -90,3 +90,5 @@ Feature 18.7A records the patched frontend and remaining PostgreSQL and Redis se
 Feature 18 CI engineering and hosted verification are complete. The image security gate still blocks release. See the [CI handover and reproduction guide](docs/feature-18-8b-final-ci-cd-review.md).
 
 The [Feature 19.2 operations guide](docs/feature-19-2-logging-and-correlation-verification.md) documents safe request correlation, JSON diagnostics and Docker build-failure evidence.
+
+For opt-in, loopback-only application metrics and health inspection, see the [Feature 19.3 management endpoint and verification guide](docs/feature-19-3-application-metrics-verification.md). Compose leaves both management listeners disabled unless explicitly configured and publishes neither port.

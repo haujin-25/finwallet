@@ -1,5 +1,7 @@
 package finwallet_api.funding;
 
+import static org.mockito.Mockito.mock;
+import finwallet_api.common.observability.FinancialMetrics;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.funding.entity.FundingOperation;
 import finwallet_api.funding.entity.FundingStatus;
@@ -103,7 +105,7 @@ class FundingSettlementServiceTest {
         when(events.record(any(), any(), any(), any()))
                 .thenAnswer(call -> new FundingProviderEventRepository.Receipt(true, call.getArgument(3)));
         return new FundingSettlementService(operations, wallets, journal, List.of(new SimulatedPaymentProvider()), queries,
-                new WithdrawalProperties(Duration.ofMinutes(15), Duration.ofMinutes(30), 100), audit, events, transactions);
+                new WithdrawalProperties(Duration.ofMinutes(15), Duration.ofMinutes(30), 100), audit, events, transactions, mock(FinancialMetrics.class));
     }
 
     private FundingOperation pending(FundingType type, long amount, Wallet wallet) {

@@ -1,5 +1,6 @@
 package finwallet_api.reconciliation.service;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.reconciliation.dto.ReconciliationDiscrepancy;
 import finwallet_api.reconciliation.dto.ReconciliationReport;
@@ -18,10 +19,13 @@ public class LedgerReconciliationService {
 
     private final ReconciliationRepository repository;
     private final FundingReconciliationRepository funding;
+    private final FinancialMetrics metrics;
 
-    public LedgerReconciliationService(ReconciliationRepository repository, FundingReconciliationRepository funding) {
+    public LedgerReconciliationService(ReconciliationRepository repository, FundingReconciliationRepository funding,
+                                       FinancialMetrics metrics) {
         this.repository = repository;
         this.funding = funding;
+        this.metrics = metrics;
     }
 
     // Use a committed database snapshot even when invoked from a transactional caller.
@@ -31,6 +35,7 @@ public class LedgerReconciliationService {
         try {
             return report(started);
         } catch (RuntimeException failure) {
+            metrics.reconciliationFailed(started);
             emit(Origin.backend, LogEvent.reconciliation, Operation.ledger_reconciliation, Result.failed, started, null);
             throw failure;
         }
@@ -49,10 +54,12 @@ public class LedgerReconciliationService {
         discrepancies.addAll(funding.findSettlementDiscrepancies());
         discrepancies.addAll(funding.findRefundDiscrepancies());
 
-        afterCompletion(LogEvent.reconciliation, Operation.ledger_reconciliation,
-                discrepancies.isEmpty() ? Result.completed : Result.discrepancies, started);
-        return new ReconciliationReport(snapshot.timestamp(), snapshot.wallets(), snapshot.transfers(),
+        var report = new ReconciliationReport(snapshot.timestamp(), snapshot.wallets(), snapshot.transfers(),
                 discrepancies.size(), List.copyOf(discrepancies),
                 discrepancies.isEmpty() ? Status.PASS : Status.FAIL);
+        metrics.reconciliationCompleted(discrepancies.size(), started);
+        afterCompletion(LogEvent.reconciliation, Operation.ledger_reconciliation,
+                discrepancies.isEmpty() ? Result.completed : Result.discrepancies, started);
+        return report;
     }
 }
