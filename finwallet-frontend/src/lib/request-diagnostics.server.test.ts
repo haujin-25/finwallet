@@ -77,6 +77,8 @@ describe("request diagnostics", () => {
       errorCategory: "SERVER_RESPONSE_FAILED",
       requestId: secondId,
       correlationId: secondId,
+      traceId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      spanId: expect.stringMatching(/^[0-9a-f]{16}$/),
       level: "WARN",
       outcome: "failed",
       service: "finwallet-bff",

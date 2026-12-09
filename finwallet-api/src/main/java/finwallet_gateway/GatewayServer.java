@@ -15,6 +15,9 @@ import java.net.http.HttpRequest;
 import java.util.UUID;
 import org.slf4j.MDC;
 import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
 import finwallet_api.common.observability.TechnicalMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.concurrent.TimeUnit;
@@ -122,8 +125,10 @@ public final class GatewayServer implements AutoCloseable {
                 if (job.isEmpty()) {
                     break;
                 }
-                try (var context = scope(null, null)) {
-                    dispatch(job.get());
+                try (var context = scope(null, null);
+                     var trace = OperationalTracing.start(Origin.gateway, OperationalTracing.Operation.callback,
+                             SpanKind.CLIENT, Context.root())) {
+                    dispatch(job.get(), trace);
                 }
             }
         } catch (RuntimeException failure) {
@@ -134,7 +139,7 @@ public final class GatewayServer implements AutoCloseable {
         }
     }
 
-    private void dispatch(GatewayStore.Delivery job) {
+    private void dispatch(GatewayStore.Delivery job, OperationalTracing.Boundary trace) {
         int code = 503;
         long started = System.nanoTime();
         Result outcome;
@@ -147,15 +152,18 @@ public final class GatewayServer implements AutoCloseable {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(job.payload())).build();
             var response = client.send(request, HttpResponse.BodyHandlers.discarding());
             code = response.statusCode();
+            trace.httpStatus(code);
             TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.callback, started, code, null);
             outcome = httpOutcome(code);
             var upstreamIds = response.headers().allValues(REQUEST_HEADER);
             String upstream = upstreamIds.size() == 1 ? upstreamIds.getFirst() : null;
             if (valid(upstream)) MDC.put("downstreamRequestId", upstream);
         } catch (IOException unavailable) {
+            trace.failed();
             TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.callback, started, null, unavailable);
             outcome = Result.unavailable;
         } catch (InterruptedException interrupted) {
+            trace.failed();
             TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.callback, started, null, interrupted);
             Thread.currentThread().interrupt();
             return;
@@ -196,13 +204,22 @@ public final class GatewayServer implements AutoCloseable {
         var values = exchange.getRequestHeaders().get(OperationalLog.CORRELATION_HEADER);
         String parent = authenticated && values != null && values.size() == 1 ? values.getFirst() : null;
         long start = System.nanoTime();
-        try (var scope = OperationalLog.scope(requestId, parent); exchange) {
+        var operationName = switch (exchange.getRequestMethod()) {
+            case "GET" -> OperationalTracing.Operation.retrieve;
+            case "POST" -> OperationalTracing.Operation.dispatch;
+            default -> OperationalTracing.Operation.http;
+        };
+        try (var scope = OperationalLog.scope(requestId, parent);
+             var trace = OperationalTracing.start(Origin.gateway, operationName, SpanKind.SERVER,
+                     OperationalTracing.authenticatedParent(authenticated, exchange.getRequestHeaders().get("traceparent")));
+             exchange) {
             exchange.getResponseHeaders().set(OperationalLog.REQUEST_HEADER, requestId);
             exchange.getResponseHeaders().set(OperationalLog.CORRELATION_HEADER, correlationId());
             try {
                 handlePayment(exchange, authenticated);
             } finally {
                 int status = exchange.getResponseCode();
+                trace.httpStatus(status);
                 String operation = "POST".equals(exchange.getRequestMethod()) ? "submit"
                         : "GET".equals(exchange.getRequestMethod()) ? "lookup" : "other";
                 recordTimer("finwallet.gateway.http.server", operation,

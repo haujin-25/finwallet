@@ -32,6 +32,9 @@ def command(args, **options):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options).stdout.strip()
 
 
+from deployment_tracing import bff_chain, child, gateway_chain, log_associates
+
+
 def require(condition, reason):
     if not condition:
         raise AssertionError(reason)
@@ -52,6 +55,7 @@ class Stack:
         self.project = "finwallet-smoke-" + secrets.token_hex(8)
         env_file = work / "compose.env"
         env_file.write_text("".join(f"{name}={secrets.token_hex(32)}\n" for name in SECRETS)
+                            + "FINWALLET_TRACE_SAMPLE_RATE=1\nFINWALLET_TRACE_EVIDENCE=true\n"
                             + "FINWALLET_HOST_PORT=0\nFINWALLET_BACKEND_MANAGEMENT_PORT=9091\n"
                             + "FINWALLET_GATEWAY_MANAGEMENT_PORT=9092\n")
         override = work / "platform.json"
@@ -113,8 +117,10 @@ class Api:
         tls = ssl.create_default_context(cafile=str(ca))
         self.client = build_opener(ProxyHandler({}), HTTPSHandler(context=tls), NoRedirect())
 
-    def request(self, path, status=200, body=None, token=None, decode=True, request_id=False):
+    def request(self, path, status=200, body=None, token=None, decode=True, request_id=False, traceparent=None):
         headers = {"Accept": "application/json" if decode else "text/html"}
+        if traceparent:
+            headers["traceparent"] = traceparent
         if token:
             headers["Authorization"] = "Bearer " + token
         if body is not None:
@@ -183,6 +189,7 @@ def bff(artifact, upstream, upstream_ca, cert, key, log, mock="false"):
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     env = dict(PATH=os.environ["PATH"], HOST="127.0.0.1", PORT=str(port), NODE_ENV="production",
+               FINWALLET_TRACE_SAMPLE_RATE="1", FINWALLET_TRACE_EVIDENCE="true",
                NODE_EXTRA_CA_CERTS=str(upstream_ca), NITRO_SSL_CERT=str(cert),
                NITRO_SSL_KEY=str(key), FINWALLET_API_BASE_URL=upstream, VITE_USE_MOCK_API=mock)
     with log.open("wb") as output:
@@ -248,12 +255,15 @@ def financial_api(stack, api, report, ledger_counts):
     deposit_after = backend_scrape(stack)
     verify_completed_funding(deposit_before, deposit_after, "deposit", settled, report)
     retrieve_root = api.request("/api/admin/funding/" + deposit["reference"] + "/gateway-reconcile",
-                                body={}, token=admin_token, request_id=True)
+                                body={}, token=admin_token, request_id=True,
+                                traceparent="00-" + FORGED_TRACE + "-" + "f" * 16 + "-01")
     api.balance(sender_token, 1000)
     require(stack.sql("backend-db", "runtime", ledger_counts["deposit"]) == "1|2|2000|0",
             "Duplicate signed evidence altered the one receipt or balanced funding legs.")
     report("API verified gateway evidence and duplicate replay: 1 receipt, 2 balanced legs, 1000 sen.")
-    verify_gateway_correlation(stack, correlation_since, retrieve_root, report)
+    backend_logs, gateway_logs, callback_ids, calls, peers = verify_gateway_correlation(
+        stack, correlation_since, retrieve_root, report)
+    verify_gateway_traces(backend_logs, gateway_logs, retrieve_root, callback_ids, calls, peers, report)
     duplicate = backend_scrape(stack)
     assert_delta(deposit_after, duplicate, TRANSITIONS, 0, report, known_baseline=True, kind="deposit", outcome="settled")
     assert_delta(deposit_after, duplicate, RECEIPTS, 1, report, outcome="duplicate")
@@ -673,6 +683,38 @@ def correlation_logs(stack, service, since):
     return stack.call("logs", "--no-color", "--no-log-prefix", "--since", since, service)
 
 
+FORGED_TRACE = "f" * 32
+
+
+def verify_gateway_traces(backend, gateway, anchor, callback_ids, recorded_calls, recorded_peers, report):
+    def spans(text, service, operation, kind, **fields):
+        return list(operational_records(text, service, "trace_completed", operation=operation, kind=kind, **fields))
+    roots = spans(backend, "finwallet-backend", "POST /api/admin/funding/{reference}/gateway-reconcile",
+                  "SERVER", requestId=anchor)
+    clients = [span for span in spans(backend, "finwallet-backend", "retrieve", "CLIENT", requestId=anchor)
+               if log_associates(span, recorded_calls)]
+    peers = [span for span in spans(gateway, "finwallet-gateway", "retrieve", "SERVER")
+             if log_associates(span, recorded_peers)]
+    deliveries = [span for span in spans(gateway, "finwallet-gateway", "callback", "CLIENT")
+                  if span.get("downstreamRequestId") in callback_ids]
+    callbacks = [span for span in spans(backend, "finwallet-backend", "POST /api/webhooks/gateway", "SERVER")
+                 if span.get("requestId") in callback_ids]
+    root_logs = list(operational_records(backend, "finwallet-backend", "http_completed", requestId=anchor))
+    dispatch_roots = spans(backend, "finwallet-backend", "gateway_dispatch", "INTERNAL")
+    dispatch_clients = spans(backend, "finwallet-backend", "dispatch", "CLIENT")
+    dispatch_peers = spans(gateway, "finwallet-gateway", "dispatch", "SERVER")
+    report(f"Completed trace evidence: lookup roots={len(roots)}, clients={len(clients)}, peers={len(peers)}, "
+           f"callback deliveries={len(deliveries)}, callback roots={len(callbacks)}, "
+           f"dispatch roots={len(dispatch_roots)}.")
+    require(len(roots) == 1 and roots[0].get("traceId") != FORGED_TRACE and log_associates(roots[0], root_logs)
+            and gateway_chain(roots[0], clients, peers, deliveries, callbacks),
+            "Lookup trace chain, public ingress isolation or independent signed callback trace failed.")
+    require(any("parentSpanId" not in root and child(root, client) and child(client, peer)
+                for root in dispatch_roots for client in dispatch_clients for peer in dispatch_peers),
+            "Independent scheduled dispatch trace chain missing.")
+    report("Completed spans verified: authenticated lookup parent chain, re-rooted callback and scheduled dispatch.")
+
+
 def verify_gateway_correlation(stack, since, retrieve_root, report):
     backend = correlation_logs(stack, "backend", since)
     gateway = correlation_logs(stack, "gateway", since)
@@ -710,19 +752,37 @@ def verify_gateway_correlation(stack, since, retrieve_root, report):
     require(matched_root, "No authenticated backend-to-gateway correlation for the deposit evidence lookup.")
     require(callback_matches, "No signed callback response link found in the deposit window.")
     report("Verified authenticated gateway evidence lookup correlation and the independent signed callback link.")
+    return backend, gateway, callback_matches, outgoing, incoming
 
 
 def verify_bff_correlation(stack, since, bff_log, report):
     backend = correlation_logs(stack, "backend", since)
     backend_ids = record_ids(operational_records(backend, "finwallet-backend", "http_completed"),
                              "requestId")
-    downstream = record_ids(operational_records(bff_log.read_text(), "finwallet-bff", "upstream_completed"),
+    frontend = bff_log.read_text()
+    downstream = record_ids(operational_records(frontend, "finwallet-bff", "upstream_completed"),
                             "downstreamRequestId")
     matched = backend_ids & downstream
     report(f"BFF correlation counts: backend requests={len(backend_ids)} "
            f"BFF response links={len(downstream)} matches={len(matched)}.")
     require(matched, "No BFF-to-backend request link found.")
     report("Verified BFF response-ID links to Spring requests.")
+    return backend, frontend
+
+
+def verify_bff_traces(backend, frontend, report):
+    logs = list(operational_records(frontend, "finwallet-bff", "upstream_completed"))
+    servers = list(operational_records(frontend, "finwallet-bff", "trace_completed",
+                                       operation="frontend_request", kind="SERVER"))
+    outgoing = [span for span in operational_records(frontend, "finwallet-bff", "trace_completed",
+                                                       operation="spring_api", kind="CLIENT")
+                if log_associates(span, logs)]
+    spring = list(operational_records(backend, "finwallet-backend", "trace_completed",
+                                      operation="GET /api/wallets/me", kind="SERVER"))
+    report(f"BFF trace samples: request spans={len(servers)}, logged client spans={len(outgoing)}, "
+           f"wallet endpoint roots={len(spring)}.")
+    require(bff_chain(servers, outgoing, spring), "No completed BFF trace with an independently rooted Spring response.")
+    report("Completed BFF server/client spans linked by response ID to a separate Spring trace.")
 
 
 def main():
@@ -843,7 +903,8 @@ def main():
                    f"refresh family in {time.monotonic() - started:.1f}s.")
 
             stage = "BFF response correlation"
-            verify_bff_correlation(stack, bff_since, work / "bff.log", report)
+            backend_logs, frontend_logs = verify_bff_correlation(stack, bff_since, work / "bff.log", report)
+            verify_bff_traces(backend_logs, frontend_logs, report)
 
             stage = "controlled refund metric deltas"
             withdrawal_token = prepare_withdrawal_wallet(stack, api, report)

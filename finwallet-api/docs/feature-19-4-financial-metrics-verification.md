@@ -158,3 +158,7 @@ These 44 paths were present during review. This report and the Feature 19.3 repo
 - `finwallet-api/docs/feature-19-observability-plan.md`
 - `finwallet-api/docs/feature-19-3-application-metrics-verification.md`
 - `finwallet-api/docs/feature-19-4-financial-metrics-verification.md`
+
+## Consolidated hosted verification
+
+[Run 48045893902](https://github.com/haujin-25/finwallet/actions/runs/48045893902) passed Feature 19.4 deployment acceptance on GitHub-hosted Ubuntu 24.04 Linux AMD64. It ran candidate `d68d67f8dd3e7b0cbbeaab932d3b51a65a06a37d` with 362 backend tests, 31 mandatory backend suites, 156 frontend tests and 145 mandatory frontend cases. The corrected live deployment verified exact transfer, replay, deposit, refund, provider and withdrawal deltas, settlement ages, pending gauge reconstruction after restart and fresh authoritative reconciliation with zero discrepancies. All three correlation checks and browser scenarios passed. Required verification rejected the completed image policy result with 134 infrastructure blockers and zero exceptions. See the [Feature 19.4A correction and hosted evidence](feature-19-4a-financial-metrics-verification-correction.md#hosted-acceptance) for job timings, individual observations and image identities.

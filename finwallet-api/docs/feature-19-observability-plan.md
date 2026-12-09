@@ -146,3 +146,7 @@ The [application metrics verification report](feature-19-3-application-metrics-v
 ### Feature 19.4 financial metrics
 
 The [financial operational metrics report](feature-19-4-financial-metrics-verification.md) records the implemented meter names, transaction outcomes and snapshot accuracy limits. In particular, controller request observations and committed lifecycle counters have separate denominators. The direct-withdrawal gauges use existing indexes and a bounded refresh. Grafana, alerting and financial-volume analysis remain separate work.
+
+### Feature 19.5 tracing
+
+The [distributed tracing verification report](feature-19-5-distributed-tracing-verification.md) records the authenticated Java trace hop, BFF and callback response-ID joins, bounded smoke evidence and verification results. Collector and dashboard deployment remain future work.

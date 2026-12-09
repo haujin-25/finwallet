@@ -105,6 +105,8 @@ services:
       context: .
       target: gateway
     environment:
+      FINWALLET_TRACE_SAMPLE_RATE: ${FINWALLET_TRACE_SAMPLE_RATE:-0.1}
+      FINWALLET_TRACE_EVIDENCE: ${FINWALLET_TRACE_EVIDENCE:-false}
       <<: *gateway-auth
       GATEWAY_DB_URL: jdbc:postgresql://gateway-db:5432/gateway?connectTimeout=2&socketTimeout=5
       GATEWAY_DB_USER: gateway_runtime
@@ -142,6 +144,8 @@ services:
       context: .
       target: backend
     environment:
+      FINWALLET_TRACE_SAMPLE_RATE: ${FINWALLET_TRACE_SAMPLE_RATE:-0.1}
+      FINWALLET_TRACE_EVIDENCE: ${FINWALLET_TRACE_EVIDENCE:-false}
       <<: *gateway-auth
       SPRING_DATASOURCE_URL: jdbc:postgresql://backend-db:5432/finwallet?connectTimeout=2&socketTimeout=10
       SPRING_DATASOURCE_USERNAME: finwallet_runtime

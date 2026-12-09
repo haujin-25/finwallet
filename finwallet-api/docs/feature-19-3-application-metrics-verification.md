@@ -137,3 +137,7 @@ The separate gateway request timeout, Compose startup deadline, HTTP read deadli
 ## Consolidated hosted review status
 
 Hosted verification is pending. The consolidated candidate review confirmed that the current deployment script could pass without the required financial meter baselines and post-restart withdrawal snapshot evidence. The earlier native ARM64 deployment result remains valid for Feature 19.3. No new hosted run was triggered. See the [consolidated pre-push review and exact inventory](feature-19-4-financial-metrics-verification.md#consolidated-pre-push-review).
+
+## Consolidated hosted verification
+
+[Run 48045893902](https://github.com/haujin-25/finwallet/actions/runs/48045893902) passed Feature 19.3 deployment acceptance on GitHub-hosted Ubuntu 24.04 Linux AMD64. It ran candidate `d68d67f8dd3e7b0cbbeaab932d3b51a65a06a37d` with 362 backend tests, 31 mandatory backend suites, 156 frontend tests and 145 mandatory frontend cases. The hosted deployment verified private authenticated management, liveness/readiness, representative technical meters and rejection of unauthenticated, public listener, peer network and BFF exposure. All three correlation checks and browser scenarios passed. Required verification rejected the completed image policy result with 134 infrastructure blockers and zero exceptions. See the [Feature 19.4A correction and hosted evidence](feature-19-4a-financial-metrics-verification-correction.md#hosted-acceptance) for job timings, individual observations and image identities.

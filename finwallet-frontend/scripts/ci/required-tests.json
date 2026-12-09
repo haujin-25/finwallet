@@ -1,4 +1,8 @@
 {
+  "src/lib/tracing.server.test.ts": [
+    "captures completed BFF spans and isolates concurrent request roots",
+    "keeps the Spring trace boundary while preserving response-ID linkage"
+  ],
   "src/components/transactions/wallet-activity-list.test.tsx": [
     "Wallet activity list can return from an empty page",
     "Wallet activity list disables Next on a nonempty final page",

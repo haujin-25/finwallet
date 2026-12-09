@@ -1,6 +1,8 @@
 package finwallet_api.common.observability;
 
 import java.time.Instant;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -97,11 +99,38 @@ public final class OperationalLog {
                 String value = MDC.get(id);
                 if (valid(value)) fields.put(id, value);
             }
+            var trace = Span.current().getSpanContext();
+            if (trace.isValid()) {
+                fields.put("traceId", trace.getTraceId());
+                fields.put("spanId", trace.getSpanId());
+            }
             fields.put("durationMs", (System.nanoTime() - started) / 1_000_000);
             if (status != null) fields.put("status", status);
             sink.accept(JSON.writeValueAsString(fields));
         } catch (RuntimeException ignored) {
             // Operational output is best effort, including after database commit.
+        }
+    }
+
+    static void traceCompleted(SpanData data) {
+        try {
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("service", "finwallet-" + data.getInstrumentationScopeInfo().getName());
+            fields.put("event", "trace_completed");
+            fields.put("operation", data.getName());
+            fields.put("kind", data.getKind().name());
+            fields.put("traceId", data.getTraceId());
+            fields.put("spanId", data.getSpanId());
+            if (data.getParentSpanContext().isValid()) fields.put("parentSpanId", data.getParentSpanId());
+            String request = MDC.get("requestId");
+            if (valid(request)) fields.put("requestId", request);
+            String downstream = MDC.get("downstreamRequestId");
+            if (valid(downstream)) fields.put("downstreamRequestId", downstream);
+            fields.put("durationMs", (data.getEndEpochNanos() - data.getStartEpochNanos()) / 1_000_000);
+            fields.put("outcome", data.getStatus().getStatusCode().name());
+            System.out.println(JSON.writeValueAsString(fields));
+        } catch (RuntimeException ignored) {
+            // Evidence is optional and cannot change a request outcome.
         }
     }
 }

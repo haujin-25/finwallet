@@ -1,5 +1,8 @@
 package finwallet_api.funding.gateway;
 
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
 import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.funding.service.FundingSettlementService;
 import finwallet_gateway.protocol.GatewayProtocol;
@@ -56,14 +59,19 @@ public class GatewayDispatch {
                 """ + ELIGIBLE + " ORDER BY f.gateway_next_attempt_at NULLS FIRST, f.id LIMIT 20",
                 (row, index) -> new Candidate(new Payment(row.getString(1), row.getString(2), row.getLong(3),
                         row.getString(4), row.getString(5), row.getString(6), row.getString(2), row.getString(8)), row.getString(7)));
-        for (Candidate candidate : due) {
-            long started = System.nanoTime();
-            try (var context = scope(null, null)) {
-                try {
-                    dispatch(candidate);
-                    emit(Origin.backend, LogEvent.scheduled_job, Operation.gateway_dispatch, Result.completed, started, null);
-                } catch (RuntimeException failure) {
-                    emit(Origin.backend, LogEvent.scheduled_job, Operation.gateway_dispatch, Result.failed, started, null);
+        if (due.isEmpty()) return;
+        try (var trace = OperationalTracing.start(Origin.backend, OperationalTracing.Operation.gateway_dispatch,
+                SpanKind.INTERNAL, Context.root())) {
+            for (Candidate candidate : due) {
+                long started = System.nanoTime();
+                try (var context = scope(null, null)) {
+                    try {
+                        dispatch(candidate);
+                        emit(Origin.backend, LogEvent.scheduled_job, Operation.gateway_dispatch, Result.completed, started, null);
+                    } catch (RuntimeException failure) {
+                        trace.failed();
+                        emit(Origin.backend, LogEvent.scheduled_job, Operation.gateway_dispatch, Result.failed, started, null);
+                    }
                 }
             }
         }

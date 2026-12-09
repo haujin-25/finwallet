@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add OpenTelemetry tracing for Spring MVC, authenticated simulator lookups and dispatch, independent signed callbacks, and the Node BFF. Apply private, bounded deployment trace evidence checks while retaining the existing financial and metrics gates.
 - Added allowlisted operational JSON events, per-hop request correlation and transaction-aware financial outcome diagnostics.
 - Added bounded sanitized Docker build-failure evidence and mandatory correlation checks for deployment smoke.
 

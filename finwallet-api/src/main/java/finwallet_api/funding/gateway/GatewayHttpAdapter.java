@@ -1,6 +1,9 @@
 package finwallet_api.funding.gateway;
 
 import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
 import finwallet_api.common.observability.TechnicalMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import static finwallet_api.common.observability.OperationalLog.*;
@@ -90,7 +93,7 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     boolean initiate(Payment payment) {
         URI endpoint = payment.originalTransactionReference() == null ? payments : payments.resolve("/refunds");
         var request = request(endpoint).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(GatewayProtocol.JSON.writeValueAsBytes(payment))).build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(GatewayProtocol.JSON.writeValueAsBytes(payment)));
         try {
             var response = send(request, Operation.dispatch);
             if (response.statusCode() != 202 || response.body().length > GatewayProtocol.MAX_BODY) {
@@ -108,7 +111,7 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     }
 
     SignedMessage retrieve(String transactionReference) {
-        var request = request(payments.resolve("/payments/" + transactionReference)).GET().build();
+        var request = request(payments.resolve("/payments/" + transactionReference)).GET();
         try {
             var response = send(request, Operation.retrieve);
             if (response.statusCode() == 204 || response.statusCode() == 404) {
@@ -135,22 +138,28 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
         return request;
     }
 
-    private HttpResponse<byte[]> send(HttpRequest request, Operation operation)
+    private HttpResponse<byte[]> send(HttpRequest.Builder request, Operation operation)
             throws IOException, InterruptedException {
         long start = System.nanoTime();
-        try {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
-                    start, response.statusCode(), null);
-            emit(Origin.backend, LogEvent.gateway_request, operation, httpOutcome(response.statusCode()),
-                    start, response.statusCode());
-            return response;
-        } catch (IOException | InterruptedException failure) {
-            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
-                    start, null, failure);
-            emit(Origin.backend, LogEvent.gateway_request, operation,
-                    failure instanceof InterruptedException ? Result.interrupted : Result.unavailable, start, null);
-            throw failure;
+        try (var trace = OperationalTracing.start(Origin.backend,
+                OperationalTracing.Operation.valueOf(operation.name()), SpanKind.CLIENT, Context.current())) {
+            OperationalTracing.inject(request);
+            try {
+                var response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+                trace.httpStatus(response.statusCode());
+                TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
+                        start, response.statusCode(), null);
+                emit(Origin.backend, LogEvent.gateway_request, operation, httpOutcome(response.statusCode()),
+                        start, response.statusCode());
+                return response;
+            } catch (IOException | InterruptedException failure) {
+                trace.failed();
+                TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
+                        start, null, failure);
+                emit(Origin.backend, LogEvent.gateway_request, operation,
+                        failure instanceof InterruptedException ? Result.interrupted : Result.unavailable, start, null);
+                throw failure;
+            }
         }
     }
 
