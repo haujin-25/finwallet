@@ -1,5 +1,6 @@
 package finwallet_api.transfer;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.GlobalExceptionHandler;
 import finwallet_api.common.security.UserPrincipal;
@@ -43,7 +44,7 @@ class TransferControllerValidationTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new TransferController(service, mock(AuditService.class)))
+        mvc = MockMvcBuilders.standaloneSetup(new TransferController(service, mock(AuditService.class), mock(FinancialMetrics.class)))
                 .setControllerAdvice(new GlobalExceptionHandler(mock(AuditService.class)))
                 .build();
     }

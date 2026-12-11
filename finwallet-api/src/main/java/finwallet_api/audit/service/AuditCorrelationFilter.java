@@ -1,5 +1,11 @@
 package finwallet_api.audit.service;
 
+import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
+import org.springframework.web.servlet.HandlerMapping;
+import static finwallet_api.common.observability.OperationalLog.*;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,8 +28,28 @@ public class AuditCorrelationFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        response.setHeader("X-Request-ID", correlationId(request).toString());
-        chain.doFilter(request, response);
+        String requestId = correlationId(request).toString();
+        response.setHeader(OperationalLog.REQUEST_HEADER, requestId);
+        response.setHeader(OperationalLog.CORRELATION_HEADER, requestId);
+        long start = System.nanoTime();
+        try (var scope = OperationalLog.scope(requestId, null);
+             var trace = OperationalTracing.start(Origin.backend, OperationalTracing.Operation.http,
+                     SpanKind.SERVER, Context.root())) {
+            try {
+                chain.doFilter(request, response);
+            } catch (IOException | ServletException | RuntimeException failure) {
+                trace.failed();
+                emit(Origin.backend, LogEvent.http_failed, Operation.http, Result.failed, start, null);
+                throw failure;
+            } finally {
+                trace.route(request.getMethod(), request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+            }
+            int status = response.getStatus();
+            trace.httpStatus(status);
+            if (!"/health/ready".equals(request.getRequestURI()) || status >= 400) {
+                emit(Origin.backend, LogEvent.http_completed, Operation.http, httpOutcome(status), start, status);
+            }
+        }
     }
 
     static UUID currentId() {

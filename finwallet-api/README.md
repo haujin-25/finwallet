@@ -16,7 +16,7 @@ Java 21, Spring Boot 4.1.2, Spring MVC, Bean Validation, Spring Security, BCrypt
 
 ## Docker Compose quick start
 
-Run the backend, HTTP gateway simulator, two PostgreSQL instances and Redis together with Docker Compose. The [Compose guide](docs/docker-compose.md) covers secret generation, database roles, TLS, startup, the deposit and refund smoke test, and explicit resets.
+Run the backend, HTTP gateway simulator, two PostgreSQL instances and Redis together with Docker Compose. The [Compose guide](docs/docker-compose.md) covers secret generation, database roles, TLS, startup, the deposit and refund smoke test, and explicit resets. See [Docker build verification](docs/feature-18-5-docker-build-verification.md) to reproduce the image and build-context checks without starting the stack. For an isolated deployed API, BFF and browser run, see [deployment smoke verification](docs/feature-18-6-deployment-smoke-verification.md).
 
 ## Quick start
 
@@ -78,3 +78,21 @@ Completed HTTP-simulator payments support linked, full or partial refunds throug
 ## Project status
 
 The backend is a local learning system. Funding uses a deterministic simulator. Real payment-provider integration, external reconciliation, and public reversal workflows are future work. The frontend lives in a separate repository. The API reference covers backend capabilities, including operations with no corresponding frontend page.
+
+## Backend continuous integration
+
+Run `bash scripts/ci/local-backend.sh` with Docker running to mirror the backend job using disposable services. See the [backend CI verification guide](docs/feature-18-2-backend-ci-verification.md) for isolated PostgreSQL and Redis setup, required Maven test evidence and local reproduction.
+
+The required CI gate also assesses resolved Maven and Bun dependencies, the checkout and deployed image targets. See the [security and CI verification guide](docs/feature-18-7-security-and-ci-verification.md) for policy, local commands and outstanding findings.
+
+Feature 18.7A records the patched frontend and remaining PostgreSQL and Redis security blockers. [Vulnerability remediation](docs/feature-18-7a-vulnerability-remediation.md)
+
+Feature 18 CI engineering and hosted verification are complete. The image security gate still blocks release. See the [CI handover and reproduction guide](docs/feature-18-8b-final-ci-cd-review.md).
+
+The [Feature 19.2 operations guide](docs/feature-19-2-logging-and-correlation-verification.md) documents safe request correlation, JSON diagnostics and Docker build-failure evidence.
+
+For opt-in, loopback-only application metrics and health inspection, see the [Feature 19.3 management endpoint and verification guide](docs/feature-19-3-application-metrics-verification.md). Compose leaves both management listeners disabled unless explicitly configured and publishes neither port.
+
+## Optional monitoring
+
+The [monitoring setup and verification guide](docs/feature-19-6-monitoring-verification.md) covers the optional Prometheus and Grafana Compose overlay, local credentials and dashboard access.

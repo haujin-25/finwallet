@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { writeDiagnostic, type Diagnostic } from "./diagnostics";
 import { renderErrorPage } from "./error-page";
+import { activeTraceIds, linkTraceResponse, withTrace } from "./tracing.server";
 
 type RequestContext = { id: string; startedAt: number; closed: boolean; frameworkError: boolean };
 type RequestCode = Extract<Diagnostic, { event: "request_error" }>["code"];
@@ -48,8 +49,31 @@ export function reportRequestFailure(
       operation,
       code,
       requestId: context.id,
+      ...activeTraceIds(),
       durationMs: Math.round(performance.now() - context.startedAt),
       ...(status !== undefined && { status }),
+    },
+    diagnosticSink,
+  );
+}
+
+export function reportUpstreamCompletion(response: Response, started: number): void {
+  const context = requestContext.getStore();
+  if (!context || context.closed) return;
+  const upstreamId = response.headers.get("x-request-id");
+  linkTraceResponse(upstreamId);
+  writeDiagnostic(
+    {
+      event: "upstream_completed",
+      operation: "spring_api",
+      requestId: context.id,
+      ...activeTraceIds(),
+      ...(upstreamId?.length === 36 &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(upstreamId) && {
+          downstreamRequestId: upstreamId,
+        }),
+      durationMs: Math.round(performance.now() - started),
+      status: response.status,
     },
     diagnosticSink,
   );
@@ -74,26 +98,53 @@ export function handleRequest(
     closed: false,
     frameworkError: false,
   };
-  return requestContext.run(context, async () => {
-    try {
+  return withTrace("frontend_request", context.id, () =>
+    requestContext.run(context, async () => {
       try {
-        validate();
+        try {
+          validate();
+        } catch {
+          reportRequestFailure("frontend_request", "INVALID_RELEASE_CONFIGURATION", 500);
+          return errorResponse(500, context.id);
+        }
+
+        const response = await handler();
+        if (response.status < 500) {
+          writeDiagnostic(
+            {
+              event: "request_completed",
+              operation: "frontend_request",
+              requestId: context.id,
+              ...activeTraceIds(),
+              durationMs: Math.round(performance.now() - context.startedAt),
+              status: response.status,
+            },
+            diagnosticSink,
+          );
+          try {
+            response.headers.set("x-request-id", context.id);
+            return response;
+          } catch {
+            // Fetch and redirect responses can carry immutable headers.
+            const headers = new Headers(response.headers);
+            headers.set("x-request-id", context.id);
+            return new Response(response.body, {
+              status: response.status,
+              statusText: response.statusText,
+              headers,
+            });
+          }
+        }
+
+        reportRequestFailure("frontend_request", "SERVER_RESPONSE_FAILED", response.status);
+        void response.body?.cancel().catch(() => undefined);
+        return errorResponse(response.status, context.id);
       } catch {
-        reportRequestFailure("frontend_request", "INVALID_RELEASE_CONFIGURATION", 500);
+        reportRequestFailure("frontend_request", "REQUEST_HANDLER_FAILED", 500);
         return errorResponse(500, context.id);
+      } finally {
+        context.closed = true;
       }
-
-      const response = await handler();
-      if (response.status < 500) return response;
-
-      reportRequestFailure("frontend_request", "SERVER_RESPONSE_FAILED", response.status);
-      void response.body?.cancel().catch(() => undefined);
-      return errorResponse(response.status, context.id);
-    } catch {
-      reportRequestFailure("frontend_request", "REQUEST_HANDLER_FAILED", 500);
-      return errorResponse(500, context.id);
-    } finally {
-      context.closed = true;
-    }
-  });
+    }),
+  );
 }
