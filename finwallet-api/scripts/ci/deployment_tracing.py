@@ -51,3 +51,12 @@ def bff_chain(servers, outgoing, backend):
 def log_associates(span, logs):
     return completed(span) and any(span.get("traceId") == item.get("traceId") and span.get("spanId") == item.get("spanId")
                and span.get("requestId") == item.get("requestId") for item in logs)
+
+
+def expiry_root_matches(roots, jobs):
+    """Require exactly one completed independent root for the isolated expiry operation."""
+    if len(roots) != 1 or len(jobs) != 1:
+        return False
+    root, = roots
+    fields = {"service", "event", "operation", "kind", "traceId", "spanId", "durationMs", "outcome"}
+    return set(root) == fields and root["kind"] == "INTERNAL" and log_associates(root, jobs)

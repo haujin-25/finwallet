@@ -1,5 +1,10 @@
 package finwallet_api.funding;
 
+import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
 import io.micrometer.core.instrument.MeterRegistry;
 import finwallet_api.common.security.JwtService;
 import finwallet_api.funding.dto.FundingRequest;
@@ -97,7 +102,14 @@ class WithdrawalLifecycleIntegrationTest {
         change("freeze");
         markDue(withdrawal);
 
-        sweep.sweep();
+        assertThat(Span.current().getSpanContext().isValid()).isFalse();
+        try (var caller = OperationalTracing.start(OperationalLog.Origin.backend,
+                OperationalTracing.Operation.http, SpanKind.SERVER, Context.root())) {
+            var callerContext = caller.span().getSpanContext();
+            sweep.sweep();
+            assertThat(Span.current().getSpanContext()).isEqualTo(callerContext);
+        }
+        assertThat(Span.current().getSpanContext().isValid()).isFalse();
         sweep.sweep();
         assertCancelled(withdrawal);
         assertThat(withdraw()).isEqualTo(current(withdrawal));

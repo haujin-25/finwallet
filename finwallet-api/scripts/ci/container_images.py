@@ -140,6 +140,9 @@ def validate_compose(scratch):
     )
     env_file = scratch / "compose.env"
     env_file.write_text("".join(f"{name}=synthetic-ci-{index:02d}\n" for index, name in enumerate(names)))
+    with env_file.open("a") as output:
+        for name in ("BACKEND_SCRAPE", "GATEWAY_SCRAPE", "GRAFANA_ADMIN"):
+            output.write(f"FINWALLET_{name}_FILE={scratch / name.lower()}\n")
     allowed = {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT"}
     env = {key: val for key, val in os.environ.items() if key in allowed}
     compose = ["compose", "--env-file", str(env_file), "--project-directory", str(ROOT)]
@@ -174,7 +177,12 @@ def validate_compose(scratch):
 
     require(model["backend-db"]["image"] == model["gateway-db"]["image"],
             "Expected matching PostgreSQL image references.")
-    return {"postgres": model["backend-db"]["image"], "redis": model["redis"]["image"]}
+    monitored = json.loads(docker(*compose, "-f", str(ROOT / "compose.yml"),
+                                  "-f", str(ROOT / "compose.monitoring.yml"), "--profile", "monitoring",
+                                  "config", "--format", "json", env=env))
+    from monitoring_config import validate_topology
+    images = validate_topology(monitored, model)
+    return {"postgres": model["backend-db"]["image"], "redis": model["redis"]["image"], **images}
 
 
 def stage_context(scratch, platform):
@@ -285,7 +293,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="finwallet-build-") as temp:
             scratch = Path(temp)
             service_images = validate_compose(scratch)
-            record("Compose base, Redis, Mailpit and base-plus-Mailpit validated.")
+            record("Compose base, Redis, Mailpit, base-plus-Mailpit and monitoring validated.")
             stage = "filtered Docker context"
             context = stage_context(scratch, args.platform)
             record("Filtered build context excluded every synthetic fixture.")

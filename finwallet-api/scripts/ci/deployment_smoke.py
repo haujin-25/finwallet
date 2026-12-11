@@ -32,7 +32,8 @@ def command(args, **options):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options).stdout.strip()
 
 
-from deployment_tracing import bff_chain, child, gateway_chain, log_associates
+from deployment_tracing import bff_chain, child, expiry_root_matches, gateway_chain, log_associates
+from monitoring_smoke import Monitoring, prepare_monitoring
 
 
 def require(condition, reason):
@@ -50,7 +51,7 @@ def wait_for(check, seconds, reason):
 
 
 class Stack:
-    def __init__(self, work, platform):
+    def __init__(self, work, platform, monitoring=False):
         self.work = work
         self.project = "finwallet-smoke-" + secrets.token_hex(8)
         env_file = work / "compose.env"
@@ -64,6 +65,11 @@ class Stack:
         }}))
         self.args = ["docker", "compose", "--project-name", self.project, "--env-file", str(env_file),
                      "--project-directory", str(ROOT), "-f", str(ROOT / "compose.yml"), "-f", str(override)]
+        self.monitor = None
+        if monitoring:
+            password = prepare_monitoring(work)
+            self.args.extend(["-f", str(ROOT / "compose.monitoring.yml"), "--profile", "monitoring"])
+            self.monitor = Monitoring(self, password, require, wait_for, lambda _: None)
         self.env = {key: os.environ[key] for key in ("PATH", "HOME", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_CONFIG")
                     if key in os.environ}
 
@@ -305,7 +311,7 @@ def withdrawal_wallet(api, token, balance, reserved):
 
 
 def funding_ledger(stack, key, expected):
-    keys = {"smoke-metrics-deposit", "smoke-metrics-refund", "smoke-metrics-withdrawal"}
+    keys = {"smoke-metrics-deposit", "smoke-metrics-refund", "smoke-metrics-withdrawal", "smoke-monitoring-expiry"}
     require(key in keys, "Unexpected funding verifier fixture key.")
     result = stack.sql("backend-db", "runtime", f"""
         SELECT count(l.id), coalesce(sum(CASE l.entry_type WHEN 'DEBIT' THEN -l.amount ELSE l.amount END),0)
@@ -402,6 +408,13 @@ def verify_withdrawal_restart(stack, api, token, path, restarted, deadline, prev
     wait_withdrawal_snapshot(stack, restarted, 1, deadline, report)
     before = backend_scrape(stack)
     verify_reconstructed_withdrawal(before, previous_process, restarted, time.time())
+    if stack.monitor:
+        stack.monitor.observe([
+            ("finwallet_withdrawals_pending and on (job, instance) "
+             f"(({SNAPSHOT} >= {restarted}) and ({SNAPSHOT} <= time()) and "
+             f"((time() - {SNAPSHOT}) < 120)) and on (job, instance) (up == 1)", 1, {}),
+            (SNAPSHOT, lambda n: restarted <= n <= time.time() and time.time() - n < 120, {}),
+        ], "fresh post-restart withdrawal reconstruction", seconds=min(30, remaining(deadline)))
     wait_for(lambda: api.request(path, token=token)["status"] == "COMPLETED",
              remaining(deadline), "Delayed withdrawal did not settle within the verification budget.")
     completed = api.request(path, token=token)
@@ -409,6 +422,52 @@ def verify_withdrawal_restart(stack, api, token, path, restarted, deadline, prev
     funding_ledger(stack, "smoke-metrics-withdrawal", "2|0")
     verify_completed_funding(before, backend_scrape(stack), "withdrawal", completed, report)
     report("Restart reconstructed one persisted pending withdrawal; its subsequent settlement posted once.")
+
+
+def verify_live_expiry(stack, api, token, report):
+    deadline = time.monotonic() + 180
+    operation = api.request("/api/withdrawals", 201, {"amount": 50,
+                            "idempotencyKey": "smoke-monitoring-expiry"}, token)
+    path = "/api/funding/" + operation["reference"]
+    wait_for(lambda: api.request(path, token=token).get("withdrawalState") == "PROCESSING",
+             min(45, remaining(deadline)), "Expiry fixture did not reach PROCESSING.")
+    withdrawal_wallet(api, token, 550, 50)
+    before = backend_scrape(stack)
+    since = datetime.now(UTC).isoformat()
+    # Reuse the integration fixture's eligibility seed only on the isolated synthetic row.
+    # The actual worker and provider still own all financial state changes.
+    require(stack.sql("backend-db", "runtime", """
+        WITH eligible AS (
+            UPDATE funding_operations SET next_action_at=statement_timestamp()
+            WHERE idempotency_key='smoke-monitoring-expiry'
+              AND operation_type='WITHDRAWAL' AND status='PENDING' AND withdrawal_state='PROCESSING'
+            RETURNING id
+        ) SELECT count(*) FROM eligible
+    """) == "1", "Could not make exactly one synthetic withdrawal eligible for the real expiry sweep.")
+    wait_for(lambda: api.request(path, token=token).get("withdrawalState") == "UNKNOWN",
+             min(45, remaining(deadline)), "The expiry worker did not preserve an unresolved reservation.")
+    withdrawal_wallet(api, token, 550, 50)
+    funding_ledger(stack, "smoke-monitoring-expiry", "0|0")
+
+    def captured():
+        backend = correlation_logs(stack, "backend", since)
+        roots = list(operational_records(backend, "finwallet-backend", "trace_completed",
+                                         operation="withdrawal_sweep"))
+        jobs = list(operational_records(backend, "finwallet-backend", "scheduled_job",
+                                        operation="withdrawal_sweep", outcome="completed"))
+        return expiry_root_matches(roots, jobs)
+
+    wait_for(captured, min(15, remaining(deadline)), "No completed independent expiry-worker trace.")
+    assert_delta(before, backend_scrape(stack), TRANSITIONS, 1, report,
+                 kind="withdrawal", outcome="review_required")
+    report("Expiry worker completed an independent root and preserved the unresolved reservation.")
+    settlement_before = backend_scrape(stack)
+    wait_for(lambda: api.request(path, token=token)["status"] == "COMPLETED",
+             remaining(deadline), "Late signed evidence did not settle the expiry fixture.")
+    withdrawal_wallet(api, token, 500, 0)
+    funding_ledger(stack, "smoke-monitoring-expiry", "2|0")
+    verify_completed_funding(settlement_before, backend_scrape(stack), "withdrawal",
+                             api.request(path, token=token), report)
 
 
 def run_browser(browser, fixture):
@@ -452,10 +511,21 @@ LEDGER = {
 
 
 def private_management_get(stack, service, pem, url):
+    if stack.monitor:
+        address, port = management_address(service)
+        url = url.replace("localhost", service)
+        return stack.call("exec", "-T", service, "sh", "-c",
+                          'exec curl -fsS --max-time 5 --cacert "$1" --resolve "$2" '
+                          '-H "Authorization: Bearer $(cat "/run/secrets/$3")" "$4"',
+                          "sh", pem, f"{service}:{port}:{address}", service + "_scrape", url)
     return stack.call("exec", "-T", service, "sh", "-c",
                       'exec curl -fsS --max-time 5 --cacert "$1" '
                       '-H "Authorization: Bearer $FINWALLET_MANAGEMENT_TOKEN" "$2"',
                       "sh", pem, url)
+
+
+def management_address(service):
+    return ("172.30.196.2", 9091) if service == "backend" else ("172.30.196.3", 9092)
 
 
 def scrape_sample(exposition, name, *, optional=False, **labels):
@@ -581,8 +651,14 @@ def verify_private_management(stack, api, report):
     ):
         base = f"https://localhost:{port}"
         curl = ["curl", "-sS", "--max-time", "5", "--cacert", pem]
-        require(stack.call("exec", "-T", name, *curl, "-o", "/dev/null", "-w", "%{http_code}",
-                           base + metrics) == "403", f"{name} accepted an unauthenticated scrape.")
+        target = base
+        local_curl = curl
+        if stack.monitor:
+            address, _ = management_address(name)
+            target = f"https://{name}:{port}"
+            local_curl = [*curl, "--resolve", f"{name}:{port}:{address}"]
+        require(stack.call("exec", "-T", name, *local_curl, "-o", "/dev/null", "-w", "%{http_code}",
+                           target + metrics) == "403", f"{name} accepted an unauthenticated scrape.")
         for path in (*health, metrics):
             text = private_management_get(stack, name, pem, base + path)
             if path == metrics:
@@ -599,6 +675,14 @@ def verify_private_management(stack, api, report):
                 require(text in ("", '{"status":"UP"}'), f"{name} health response disclosed details.")
         peer = "gateway" if name == "backend" else "backend"
         try:
+            if stack.monitor:
+                address, _ = management_address(name)
+                credential = (stack.work / (name + "_scrape")).read_text().strip()
+                code = stack.call("exec", "-T", peer, *curl, "--resolve", f"{name}:{port}:{address}",
+                                  "-H", "@-", "-o", "/dev/null", "-w", "%{http_code}", target + metrics,
+                                  input="Authorization: Bearer " + credential + "\n")
+                require(code == "403", "Unintended peer scrape was not denied.")
+                continue
             stack.call("exec", "-T", peer, *curl, f"https://{name}:{port}" + metrics)
         except subprocess.CalledProcessError as error:
             require(error.returncode == 7, f"{name} management isolation probe failed unexpectedly.")
@@ -787,6 +871,7 @@ def verify_bff_traces(backend, frontend, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--monitoring", action="store_true", help="Exercise the optional monitoring overlay.")
     parser.add_argument("--artifact", required=True, type=Path)
     parser.add_argument("--platform", default="linux/amd64", choices=("linux/amd64", "linux/arm64"))
     args = parser.parse_args()
@@ -818,14 +903,16 @@ def main():
             require(shutil.which("certutil"), "Install the NSS certutil CLI for isolated Firefox trust.")
             browser = ROOT / "scripts/ci/browser/smoke.mjs"
             require((browser.parent / "node_modules/playwright").is_dir(), "Missing pinned Playwright package.")
-            stack = Stack(work, args.platform)
+            stack = Stack(work, args.platform, args.monitoring)
+            if stack.monitor:
+                stack.monitor.report = report
             stage = "Compose config and image rebuild"
             stack.call("config", "--quiet")
             stack.call("build", "backend", "gateway", "backend-migrate", "gateway-migrate", timeout=1200)
             report(f"Compose configuration and image rebuild passed ({args.platform}).")
             stage = "Compose startup and deployed privileges"
             started = time.monotonic()
-            stack.call("up", "-d", "--no-build", "--wait", "--wait-timeout", "180", timeout=210)
+            stack.call("up", "-d", "--no-build", "--wait", "--wait-timeout", "180", "backend", timeout=210)
             histories, schema_query = verify_topology(stack, report)
             report(f"Startup and infrastructure checks completed in {time.monotonic() - started:.1f}s.")
             endpoint = stack.backend_endpoint()
@@ -840,9 +927,54 @@ def main():
                      "--env-file", str(work / "compose.env")], env=stack.env, timeout=125)
             report("Existing API smoke passed: 1000 sen deposit and 250 sen partial refund "
                    f"in {time.monotonic() - started:.1f}s.")
+            if stack.monitor:
+                stage = "pinned monitoring image acquisition"
+                acquisition = time.monotonic()
+                stack.call("pull", "prometheus", "grafana", timeout=300)
+                report(f"Pinned monitoring images acquired in {time.monotonic() - acquisition:.1f}s.")
+                stage = "optional monitoring container startup"
+                startup = time.monotonic()
+                stack.call("up", "-d", "--no-deps", "--pull", "never", "prometheus", "grafana")
+                for name in ("prometheus", "grafana"):
+                    require(stack.statuses().get(name, ("",))[0] == "running",
+                            f"{name} container did not start.")
+                report(f"Monitoring containers started in {time.monotonic() - startup:.1f}s.")
+                stage = "optional monitoring readiness and privacy"
+                stack.monitor.ready()
+                report(f"Monitoring readiness and authenticated scrapes completed in {time.monotonic() - startup:.1f}s.")
+                up = 'up{job=~"finwallet-backend|finwallet-gateway"}'
+                stack.monitor.panel("finwallet-application", up, 1, job="finwallet-backend")
+                stack.monitor.panel("finwallet-runtime", up, 1, job="finwallet-gateway")
             stage = "representative financial API smoke"
             started = time.monotonic()
             sender, recipient, sender_token, recipient_token, admin_token = financial_api(stack, api, report, LEDGER)
+            if stack.monitor:
+                stage = "Prometheus transfer and provider observations"
+                stack.monitor.observe([
+                    (TRANSITIONS, 1, {"kind": "transfer", "outcome": "posted"}),
+                    (TRANSITIONS, 1, {"kind": "transfer", "outcome": "replayed"}),
+                    (TRANSITIONS, 2, {"kind": "deposit", "outcome": "settled"}),
+                    (PROVIDER, lambda n: n > 0, {"outcome": "verified"}),
+                ], "controlled transfer, replay, deposit and verification")
+                stack.monitor.panel("finwallet-financial",
+                    'finwallet_transfer_attempts_total{job="finwallet-backend"}', lambda n: n > 0)
+                stage = "live technical dashboard query observations"
+                http_rate = ('sum by (method, uri) '
+                             '(rate(http_server_requests_seconds_count{job="finwallet-backend"}[5m]))')
+                http_latency = ('histogram_quantile(0.95, sum by (le, uri) '
+                                '(rate(http_server_requests_seconds_bucket{job="finwallet-backend"}[5m])))')
+                runtime_memory = 'sum by (job, area) (jvm_memory_used_bytes)'
+                stack.monitor.observe([
+                    (http_rate, lambda n: n > 0, {"uri": "/health/ready"}),
+                    (http_latency, lambda n: n >= 0, {"uri": "/health/ready"}),
+                    (runtime_memory, lambda n: n > 0, {"job": "finwallet-backend", "area": "heap"}),
+                    (runtime_memory, lambda n: n > 0, {"job": "finwallet-gateway", "area": "heap"}),
+                    ("finwallet_gateway_request_seconds_count", lambda n: n > 0,
+                     {"job": "finwallet-backend", "operation": "dispatch"}),
+                ], "HTTP throughput and histogram latency, both JVM heaps and gateway exchange activity")
+                stack.monitor.panel("finwallet-application", http_rate, lambda n: n > 0, uri="/health/ready")
+                stack.monitor.panel("finwallet-runtime", runtime_memory, lambda n: n > 0,
+                                    job="finwallet-gateway", area="heap")
             observed = stack.sql("backend-db", "bootstrap", """
                 SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity
                 WHERE datname=current_database() AND backend_type='client backend'
@@ -908,12 +1040,22 @@ def main():
 
             stage = "controlled refund metric deltas"
             withdrawal_token = prepare_withdrawal_wallet(stack, api, report)
+            if stack.monitor:
+                stage = "Prometheus refund observation"
+                stack.monitor.observe([(TRANSITIONS, 2, {"kind": "refund", "outcome": "settled"})],
+                                      "controlled refund")
             stage = "restart, migration rerun and reconciliation"
             for name in ("backend-migrate", "gateway-migrate"):
                 stack.call("run", "--rm", "--no-deps", name, timeout=90)
             stage = "withdrawal reservation and snapshot"
             withdrawal_path, withdrawal_deadline, previous_process = create_restart_withdrawal(
                 stack, api, withdrawal_token, report)
+            if stack.monitor:
+                stage = "Prometheus pre-restart withdrawal snapshot"
+                stack.monitor.observe([("finwallet_withdrawals_pending", 1, {}),
+                                       (TRANSITIONS, 1, {"kind": "withdrawal", "outcome": "reserved"})],
+                                      "persisted pending withdrawal and committed reservation",
+                                      seconds=min(30, remaining(withdrawal_deadline)))
             stage = "restart and withdrawal snapshot reconstruction"
             restarted = int(time.time())
             stack.call("restart", "backend", "gateway", timeout=60)
@@ -928,6 +1070,9 @@ def main():
             api.balance(recipient_token, 325)
             verify_withdrawal_restart(stack, api, withdrawal_token, withdrawal_path, restarted,
                                       withdrawal_deadline, previous_process, report)
+            if stack.monitor:
+                stage = "completed expiry trace and late signed settlement"
+                verify_live_expiry(stack, api, withdrawal_token, report)
             stage = "authoritative reconciliation and financial metrics"
             before_reconciliation = backend_scrape(stack)
             reconcile_started = int(time.time())
@@ -936,6 +1081,17 @@ def main():
                     "Administrator reconciliation reported a discrepancy.")
             report("Migration rerun and service restart preserved histories and balances; reconciliation PASS, 0 discrepancies.")
             verify_reconciliation_metrics(before_reconciliation, backend_scrape(stack), reconcile_started, report)
+            if stack.monitor:
+                stage = "Prometheus settlement, reconciliation and persistence"
+                stack.monitor.observe([
+                    (TRANSITIONS, 2, {"kind": "withdrawal", "outcome": "settled"}),
+                    (AGE + "_count", 2, {"kind": "withdrawal", "outcome": "settled"}),
+                    (TRANSITIONS, 1, {"kind": "withdrawal", "outcome": "review_required"}),
+                    ("finwallet_reconciliation_discrepancies", 0, {}),
+                    ("finwallet_reconciliation_last_success_timestamp_seconds",
+                     lambda n: reconcile_started <= n <= time.time(), {}),
+                ], "terminal withdrawal and fresh authoritative reconciliation metric")
+                stack.monitor.restart(lambda: api.balance(sender_token, 675))
             result = 0
         except (AssertionError, OSError, subprocess.SubprocessError, ValueError, KeyError, KeyboardInterrupt) as error:
             reason = str(error) if isinstance(error, AssertionError) else type(error).__name__

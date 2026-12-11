@@ -92,3 +92,7 @@ Feature 18 CI engineering and hosted verification are complete. The image securi
 The [Feature 19.2 operations guide](docs/feature-19-2-logging-and-correlation-verification.md) documents safe request correlation, JSON diagnostics and Docker build-failure evidence.
 
 For opt-in, loopback-only application metrics and health inspection, see the [Feature 19.3 management endpoint and verification guide](docs/feature-19-3-application-metrics-verification.md). Compose leaves both management listeners disabled unless explicitly configured and publishes neither port.
+
+## Optional monitoring
+
+The [monitoring setup and verification guide](docs/feature-19-6-monitoring-verification.md) covers the optional Prometheus and Grafana Compose overlay, local credentials and dashboard access.

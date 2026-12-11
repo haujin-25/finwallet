@@ -123,3 +123,44 @@ Exact 30-path inventory relative to the approved baseline:
 - `finwallet-frontend/src/lib/tracing.server.test.ts`
 - `finwallet-frontend/src/lib/tracing.server.ts`
 - `finwallet-frontend/src/services/api/spring-client.server.ts`
+
+### Hosted verification result
+
+[GitHub Actions run 48237365320, attempt 1](https://github.com/haujin-25/finwallet/actions/runs/48237365320) verified commit `123fc3294162d7db6f8a73737851006ee53b25c4` on [draft PR #2](https://github.com/haujin-25/finwallet/pull/2). The synthetic merge checkout and candidate had the same tree, `0b3617dbefa5da3c2918a573660045375caf192d`. The runner was GitHub-hosted Ubuntu 24.04 Linux AMD64.
+
+Pre-push verification passed six Java focused tests, ten Node focused tests and 51 Python fixtures across the backend and frontend. Mandatory manifest comparison preserved all earlier cases. Python syntax, actionlint and `git diff --check` passed. Pinned Trivy 0.76.2 found zero credential findings across 517 checkout paths. The previous full local backend and frontend evidence remained applicable to the application code and dependency graph. No second local deployment ran.
+
+| Mandatory job | Conclusion | Duration |
+| --- | --- | ---: |
+| Backend regression | Passed 365 tests and 32 mandatory suites, no failures, errors or skips | 1m 56s |
+| Frontend regression | Passed 158 tests and 147 mandatory cases, frozen install, lint, types, build and compiled runtime policy | 57s |
+| Dependency and secret verification | Passed all five targets with zero findings | 34s |
+| Docker build verification | All three builds and inspections passed, all five scans completed, image policy rejected 134 records | 2m 18s |
+| Deployment topology verification | Passed | 4m 35s |
+| Required verification | Failed solely on the image policy result | 2s |
+
+The open-source image evidence used Trivy 0.76.2, vulnerability DB updated 2026-12-09 01:22:29 UTC and Java DB updated 2026-12-09 01:01:21 UTC. The application images passed native AMD64, Java 21.0.13.1 and UID:GID 10001:10001 inspection. The patched Java OpenTelemetry family resolved at 1.67.0, and the dependency scan reported no finding for CVE-2026-118259.
+
+| Scan target | Image ID | Critical | High | Medium | Low | Unknown |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| backend | `sha256:faa19cae8a93d33623884d1992c54f293f7b8babaa9d618dee7820074f2fe951` | 0 | 0 | 142 | 29 | 0 |
+| gateway | `sha256:584daa282b4a66f5866a5d35a52b4eaf4b368bae93865dfb260cdeda11481547` | 0 | 0 | 142 | 29 | 0 |
+| migrator | `sha256:a46fdfdbdaa0c3dfa22986fa9efd2383fb8c33dfc766c182b152e6f4dd59a5cc` | 0 | 0 | 141 | 29 | 0 |
+| postgres | `sha256:52038f9623b193c40244a62b097ce6e229719fcbfa575fe930e358eecac7f1ff` | 4 | 123 | 265 | 215 | 37 |
+| redis | `sha256:bb8953020f6597e47d5d699a9910a25d77a69608dbd58e0f722940598ed85fc0` | 0 | 7 | 11 | 10 | 0 |
+
+PostgreSQL contributed 127 blocking records and Redis seven. The structured image report was complete. The exception policy remains unchanged with zero active exceptions. A secret scan of the downloaded sanitized artifacts found zero credential findings.
+
+Startup and infrastructure checks took 30.7 seconds. Startup, migrations, trusted HTTPS, restricted database permissions, Redis, registration and gateway authentication passed. The verifier confirmed one completed lookup SERVER → CLIENT → authenticated simulator SERVER chain by exact parent IDs and rejected the forged public trace context. It confirmed one independent signed callback pair by response ID, a completed scheduled dispatch root and its client/simulator descendants, and BFF server/client ancestry associated with an independent Spring wallet request by response ID. The BFF collector found 26 completed request spans and 15 client spans associated with operational logs. The existing correlation checks matched one lookup, one callback and 15 BFF response links. Full sampling was enabled only for the disposable trace smoke; authenticated remote context, default sampling and isolation were checked through the implementation review and focused fixtures. The artifact contains bounded summaries.
+
+The existing mandatory withdrawal regression drove the real expiry sweep. This hosted deployment did not deliberately create an expired withdrawal and retained no completed expiry-worker span. That is the outstanding scheduled tracing evidence item.
+
+Private management authentication and public/BFF/peer isolation verified. Feature 19.4A operation-specific financial metrics passed, including transfer replay isolation, deposit/refund/withdrawal settlement and provider verification. Firefox 159.0 passed all three browser scenarios. Restart reconstructed one pending withdrawal before definitive settlement. The withdrawal age observation was 121.013 seconds and matched persisted timestamps. Authoritative reconciliation returned fresh PASS with zero discrepancies. Containers, volumes and networks were removed.
+
+The hosted run did not reproduce the earlier local registration read deadline. Its retained evidence cannot establish whether the earlier registration reached Spring or committed, or whether tracing contributed to that timeout. The gateway timeout, Compose startup deadline, HTTP read deadline, local PostgreSQL bootstrap failure and intermittent Docker build failure remain open.
+
+Implementation and hosted verification are complete. The live deployment gate passed; completed expiry-worker evidence remains outstanding for the full acceptance request. Release remains blocked by the infrastructure image policy. Feature 19.6 is ready with prerequisites pending that evidence. This hosted update remains local and uncommitted.
+
+### Expiry prerequisite exercised in Feature 19.6
+
+The focused transactional fixture ran the real nonempty expiry sweep, verified persisted reservation release, captured the completed independent INTERNAL SDK root and checked restoration of the caller context. The hosted 19.5 deployment remains unchanged. Fresh deployment expiry-worker evidence is still outstanding. See the [Feature 19.6 monitoring verification](feature-19-6-monitoring-verification.md).

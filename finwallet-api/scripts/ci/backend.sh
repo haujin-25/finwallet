@@ -112,6 +112,13 @@ stage=runtime-grants
 fixture -v runtime_role=finwallet_ci_runtime -f scripts/grant-runtime-privileges.sql >/dev/null 2>&1
 record "Flyway bootstrap and restricted runtime grants passed."
 
+stage=completed-expiry-trace
+env -i "${maven_env[@]}" FINWALLET_TRACE_SAMPLE_RATE=1 FINWALLET_TRACE_EVIDENCE=true \
+    ./mvnw "${maven_flags[@]}" '-Dtest=WithdrawalLifecycleIntegrationTest#expiredUndispatchedHoldIsReleasedOnceEvenWhileFrozenAndCannotSettle' \
+    test >"$scratch/$stage.log" 2>&1
+python3 scripts/ci/verify_expiry_trace.py target/surefire-reports/TEST-finwallet_api.funding.WithdrawalLifecycleIntegrationTest.xml
+record "Verified completed independent expiry-worker SDK span with persisted release and restored caller context."
+
 stage=full-maven-suite
 maven_status=0
 run_maven clean test || maven_status=$?

@@ -214,8 +214,14 @@ class Scan:
             result["platform"] = safe(config["os"] + "/" + config["architecture"])
             check(result["platform"] == options[options.index("--platform") + 1],
                   "Scan evidence is for the wrong platform.")
-            result["os"] = safe(metadata["OS"]["Family"] + " " + metadata["OS"]["Name"])
-            result["end_of_life"] = metadata["OS"].get("EOSL", False)
+            os_info = metadata.get("OS")
+            if target != "prometheus" or os_info:
+                check(isinstance(os_info, dict), "Missing image operating system evidence.")
+                result["os"] = safe(os_info["Family"] + " " + os_info["Name"])
+                result["end_of_life"] = os_info.get("EOSL", False)
+            else:
+                result["os"] = "not identified; Go binary inventory required"
+                result["end_of_life"] = False
         for item in findings:
             key = tuple(item[field] for field in EXCEPTION_KEYS)
             item["disposition"] = ("approved-until-" + self.approved[key] if key in self.approved else
@@ -283,13 +289,19 @@ def repository_scan(scan):
 
 def assess_images(tags, service_images, platform, evidence):
     def run(scan):
+        check(set(tags) == {"backend", "gateway", "migrator"} and
+              set(service_images) == {"postgres", "redis", "prometheus", "grafana"},
+              "Missing or unexpected mandatory image target.")
         images = {**tags, **service_images}
         base = re.search(r"^FROM (\S+@sha256:[0-9a-f]{64}) AS application$", (API / "Dockerfile").read_text(),
                          re.MULTILINE)
         check(base is not None, "Expected a digest-pinned application base.")
         for target, tag in images.items():
             application = target in tags
-            scan.scan("image", target, tag, ("os-pkgs", "jar") if application else ("os-pkgs",),
+            inventory = ("os-pkgs", "jar") if application else {
+                "prometheus": ("gobinary",), "grafana": ("os-pkgs", "gobinary"),
+            }.get(target, ("os-pkgs",))
+            scan.scan("image", target, tag, inventory,
                       options=("--skip-java-db-update", "--image-src", "docker" if application else "remote",
                                "--platform", platform), base=base[1] if application else None)
         return scan.finish(tuple(images))

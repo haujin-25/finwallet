@@ -150,3 +150,7 @@ The [financial operational metrics report](feature-19-4-financial-metrics-verifi
 ### Feature 19.5 tracing
 
 The [distributed tracing verification report](feature-19-5-distributed-tracing-verification.md) records the authenticated Java trace hop, BFF and callback response-ID joins, bounded smoke evidence and verification results. Collector and dashboard deployment remain future work.
+
+### Feature 19.6 optional monitoring
+
+The [monitoring verification report](feature-19-6-monitoring-verification.md) documents the optional private scrape network, image inventory, Grafana dashboards, completed expiry fixture and outstanding live deployment evidence.

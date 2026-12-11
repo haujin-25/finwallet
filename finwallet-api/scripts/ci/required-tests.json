@@ -1,4 +1,8 @@
 {
+  "finwallet_api.common.observability.ManagementAccessTest": {
+    "restrictsManagementToLoopbackOrAnAuthenticatedScrapeNetwork": 1,
+    "boundsDedicatedCredentialFileAndRejectsAmbiguousSources": 1
+  },
   "finwallet_api.common.observability.OperationalTracingTest": {
     "capturesCompletedAndSanitizedParentChain": 1,
     "rejectsPublicAndMalformedParentsAndHonorsSampling": 1,

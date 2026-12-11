@@ -34,7 +34,7 @@ public final class GatewayApplication {
                 : null;
         var scenario = GatewayServer.Scenario.valueOf(env.getOrDefault("GATEWAY_SCENARIO", "SUCCESS"));
         int managementPort = Integer.parseInt(env.getOrDefault("FINWALLET_MANAGEMENT_PORT", "-1"));
-        var credential = managementPort >= 0 ? new ManagementToken(required(env, "FINWALLET_MANAGEMENT_TOKEN")) : null;
+        var credential = managementPort >= 0 ? ManagementToken.load(env.get("FINWALLET_MANAGEMENT_TOKEN"), env.get("FINWALLET_MANAGEMENT_TOKEN_FILE")) : null;
         var meters = credential == null ? null : new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
         if (meters != null) {
             new JvmMemoryMetrics().bindTo(meters);
@@ -50,7 +50,8 @@ public final class GatewayApplication {
                 Duration.parse(env.getOrDefault("GATEWAY_RETRY_BASE", "PT1S")),
                 Integer.parseInt(env.getOrDefault("GATEWAY_MAX_ATTEMPTS", "8")), tls, meters);
         var management = credential == null ? null
-                : new GatewayManagement(managementPort, credential, tls, server, meters);
+                : new GatewayManagement(env.getOrDefault("FINWALLET_MANAGEMENT_BIND_ADDRESS", "127.0.0.1"),
+                        managementPort, credential, tls, server, meters);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             if (management != null) management.close();
             server.close();

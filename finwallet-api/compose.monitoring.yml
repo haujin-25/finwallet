@@ -1,0 +1,89 @@
+services:
+  backend:
+    environment:
+      FINWALLET_MANAGEMENT_PORT: "9091"
+      FINWALLET_MANAGEMENT_BIND_ADDRESS: 172.30.196.2
+      FINWALLET_MANAGEMENT_TOKEN_FILE: /run/secrets/backend_scrape
+      FINWALLET_MANAGEMENT_TOKEN: ""
+    secrets: [backend_scrape]
+    networks:
+      metrics-scrape:
+        ipv4_address: 172.30.196.2
+  gateway:
+    environment:
+      FINWALLET_MANAGEMENT_PORT: "9092"
+      FINWALLET_MANAGEMENT_BIND_ADDRESS: 172.30.196.3
+      FINWALLET_MANAGEMENT_TOKEN_FILE: /run/secrets/gateway_scrape
+      FINWALLET_MANAGEMENT_TOKEN: ""
+    secrets: [gateway_scrape]
+    networks:
+      metrics-scrape:
+        ipv4_address: 172.30.196.3
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+    command:
+      - --config.file=/etc/prometheus/finwallet.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1d
+      - --storage.tsdb.retention.size=512MB
+      - --web.listen-address=172.30.196.18:9090
+    depends_on:
+      tls:
+        condition: service_completed_successfully
+    networks:
+      metrics-scrape:
+        ipv4_address: 172.30.196.4
+      metrics-ui:
+        ipv4_address: 172.30.196.18
+    secrets: [backend_scrape, gateway_scrape]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/finwallet.yml:ro
+      - local-trust:/trust:ro
+      - prometheus-data:/prometheus
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:13.2.8@sha256:21cd774902828eb975f41b9364031b109bddd60f497f7372162eb7727aaccbc4
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${FINWALLET_GRAFANA_PORT:-3001}:3000"
+    secrets: [grafana_admin]
+    networks: [metrics-ui]
+    volumes:
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboards:/etc/grafana/finwallet-dashboards:ro
+      - grafana-data:/var/lib/grafana
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+networks:
+  metrics-scrape:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.196.0/28
+  metrics-ui:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.196.16/28
+volumes:
+  prometheus-data:
+  grafana-data:
+secrets:
+  backend_scrape:
+    file: ${FINWALLET_BACKEND_SCRAPE_FILE:?Set FINWALLET_BACKEND_SCRAPE_FILE}
+  gateway_scrape:
+    file: ${FINWALLET_GATEWAY_SCRAPE_FILE:?Set FINWALLET_GATEWAY_SCRAPE_FILE}
+  grafana_admin:
+    file: ${FINWALLET_GRAFANA_ADMIN_FILE:?Set FINWALLET_GRAFANA_ADMIN_FILE}

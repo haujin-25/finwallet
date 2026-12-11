@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 import finwallet_api.common.observability.ManagementToken;
+import finwallet_api.common.observability.ManagementAccess;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -19,7 +20,13 @@ final class GatewayManagement implements AutoCloseable {
 
     GatewayManagement(int port, ManagementToken credential, SSLContext tls, GatewayServer gateway,
                       PrometheusMeterRegistry registry) throws IOException {
-        var address = new InetSocketAddress("127.0.0.1", port);
+        this("127.0.0.1", port, credential, tls, gateway, registry);
+    }
+
+    GatewayManagement(String bindAddress, int port, ManagementToken credential, SSLContext tls, GatewayServer gateway,
+                      PrometheusMeterRegistry registry) throws IOException {
+        ManagementAccess.validate(bindAddress, tls != null);
+        var address = new InetSocketAddress(bindAddress, port);
         if (tls == null) {
             listener = HttpServer.create(address, 4);
         } else {
@@ -31,7 +38,8 @@ final class GatewayManagement implements AutoCloseable {
         listener.createContext("/", exchange -> {
             try (exchange) {
                 var headers = exchange.getRequestHeaders().get("Authorization");
-                if (!exchange.getRemoteAddress().getAddress().isLoopbackAddress()
+                if (!ManagementAccess.permits(bindAddress, exchange.getRemoteAddress().getAddress().getHostAddress(),
+                        exchange.getRequestURI().getPath())
                         || headers == null || headers.size() != 1 || !credential.accepts(headers.getFirst())) {
                     exchange.sendResponseHeaders(403, -1);
                     return;
