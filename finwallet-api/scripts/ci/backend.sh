@@ -107,7 +107,14 @@ run_maven() {
     env -i "${maven_env[@]}" ./mvnw "${maven_flags[@]}" "$@" >"$scratch/$stage.log" 2>&1
 }
 stage=flyway-bootstrap
-run_maven -Dtest=FinwalletApiApplicationTests test
+bootstrap_status=0
+run_maven -Dtest=FinwalletApiApplicationTests test || bootstrap_status=$?
+if ((bootstrap_status != 0)); then
+    category=$(python3 scripts/ci/failure_diagnostics.py "$scratch/$stage.log") || category=unavailable
+    record "Bootstrap command: Maven Spring context test; exit=$bootstrap_status; deadline=not imposed by launcher."
+    record "Bootstrap classification: $category. PostgreSQL, Redis and fixture-role login passed before Maven."
+    exit "$bootstrap_status"
+fi
 stage=runtime-grants
 fixture -v runtime_role=finwallet_ci_runtime -f scripts/grant-runtime-privileges.sql >/dev/null 2>&1
 record "Flyway bootstrap and restricted runtime grants passed."

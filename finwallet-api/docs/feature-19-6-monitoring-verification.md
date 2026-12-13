@@ -144,3 +144,38 @@ The single ARM64 attempt confirmed the original deposit and partial refund befor
 The verification-only review closed gaps in live evidence. It requires actual HTTP throughput and histogram observations and both JVM heap series, executes representative provisioned queries, attempts private peer scrapes with the correct short-lived test credential supplied over standard input, verifies the snapshot value and freshness together, and proves both a stored Grafana user preference and historical Prometheus data across restart. The Grafana preference probe uses the documented local user API. [Grafana preferences API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/preferences/)
 
 The exact changed-path inventory above remains the reviewed 30 paths. The three dashboards, application implementation, monitoring topology, financial and security controls, existing time budgets and policy remain as reviewed.
+
+### Hosted outcome
+
+[Run 48707645462, attempt 1](https://github.com/haujin-25/finwallet/actions/runs/48707645462) verified commit `e986d54edc2f1aa7b652427e8b6fd4bbc7101f35` on [draft PR #2](https://github.com/haujin-25/finwallet/pull/2). GitHub-hosted Ubuntu 24.04 Linux AMD64 checked out merge tree `94de94034c986c04371801f1ed525b75ecef4e8e`, identical to the candidate tree.
+
+Pre-push checks passed the actual focused expiry-worker integration, three management tests, 44 Python fixtures, Compose and provisioning validation, all 43 PromQL expressions, syntax, actionlint and whitespace checks. The final backend policy required 33 suites and 204 named cases. The pinned checkout scan found zero credentials across 531 paths. A pinned scan of the sanitized hosted artifacts also found zero credentials.
+
+| Job | Duration | Outcome |
+| --- | --- | --- |
+| Backend regression | 32s | Unexpected Flyway bootstrap failure after successful PostgreSQL and Redis connectivity and role creation. The retained summary has no Maven cause. The expiry fixture and full final backend suite were not reached in this job. |
+| Frontend regression | 55s | Passed 158 tests and 147 mandatory cases, frozen install, lint, types, build and runtime checks. |
+| Dependency and secret verification | 26s | Passed all five targets with no findings. |
+| Docker build verification | 1m 36s | All three builds and inspections passed. Seven scans completed. Policy rejected 162 blocking records. |
+| Deployment topology verification | 2m 31s | Unexpected Compose monitoring container startup failure. |
+| Required verification | 2s | Failed on backend bootstrap, monitoring deployment and completed image policy rejection. |
+
+Deployment rebuilt the images and completed migrations, TLS, gateway authentication, Redis and restricted-role verification in 38.5s. Registration and the existing deposit/refund workflow completed in 4.6s without monitoring. Image acquisition succeeded in 14.6s. The Compose start command then failed with CalledProcessError. Grafana was running with readiness unconfirmed, and Prometheus was in the created state. The bounded artifact does not contain daemon stderr or establish a cause. Hosted readiness, authenticated scrapes, peer denial and dashboard queries, monitoring persistence, later tracing and financial checks, browser scenarios, restart reconstruction, live expiry and fresh reconciliation were not reached. No screenshots were captured. Cleanup removed the disposable project.
+
+This differs from the earlier local timeout, which did not establish acquisition completion. The earlier registration read-deadline cause remains unknown. The five existing reliability findings remain open alongside the separate monitoring startup observation. No workflow was rerun.
+
+Trivy 0.76.2 reported CVE-2026-136270 in three installed Ubuntu packages per application image. The vulnerability database was updated 2026-12-11 01:20:18 UTC and Java database 2026-12-11 01:00:42 UTC. Zero exceptions were active.
+
+| Target | AMD64 image ID | Critical | High | Medium | Low | Unknown |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| backend | `sha256:030c9dd60100aa16daca30a7e007545530a92e99d16d1d96583556ba8a6949cf` | 0 | 3 | 148 | 29 | 0 |
+| gateway | `sha256:5db7df30a267f92d6df93b01091bc0f13f10e8ea4ec6dd47663a1f74e643dac4` | 0 | 3 | 148 | 29 | 0 |
+| migrator | `sha256:bf3915fe765556eaf5f0a48599b07271315a37dc9315dafe32f11aa0ea31ad8b` | 0 | 3 | 147 | 29 | 0 |
+| postgres | `sha256:52038f9623b193c40244a62b097ce6e229719fcbfa575fe930e358eecac7f1ff` | 4 | 126 | 266 | 215 | 36 |
+| redis | `sha256:bb8953020f6597e47d5d699a9910a25d77a69608dbd58e0f722940598ed85fc0` | 0 | 7 | 11 | 10 | 0 |
+| prometheus | `sha256:1ba6092485e679637f4d2fb8f2e0d83706bec6b139908a1f9910d9b424e80941` | 0 | 6 | 7 | 0 | 18 |
+| grafana | `sha256:f1dd65ff10c3663ebbc4e0b72ef1206f1d114028093a8a08546638901d0a4464` | 0 | 10 | 26 | 10 | 114 |
+
+**Disposition.** Feature 19.6 implementation submitted. Hosted verification and deployment acceptance remain incomplete. Application release remains blocked. Feature 19.7 is not ready.
+
+The [Feature 19.6A investigation](feature-19-6a-startup-failure-investigation.md) records successful focused bootstrap and Prometheus reproductions and prepares bounded startup diagnostics. The hosted failure causes and deployment acceptance remain open.

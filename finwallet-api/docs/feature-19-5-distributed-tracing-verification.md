@@ -164,3 +164,5 @@ Implementation and hosted verification are complete. The live deployment gate pa
 ### Expiry prerequisite exercised in Feature 19.6
 
 The focused transactional fixture ran the real nonempty expiry sweep, verified persisted reservation release, captured the completed independent INTERNAL SDK root and checked restoration of the caller context. The hosted 19.5 deployment remains unchanged. Fresh deployment expiry-worker evidence is still outstanding. See the [Feature 19.6 monitoring verification](feature-19-6-monitoring-verification.md).
+
+The consolidated [Feature 19.6 hosted run](https://github.com/haujin-25/finwallet/actions/runs/48707645462) stopped before live expiry evidence collection. The fresh local deterministic expiry fixture passed. Full tracing acceptance remains incomplete. See the [hosted monitoring disposition](feature-19-6-monitoring-verification.md#hosted-outcome).

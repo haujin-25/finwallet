@@ -34,6 +34,7 @@ def command(args, **options):
 
 from deployment_tracing import bff_chain, child, expiry_root_matches, gateway_chain, log_associates
 from monitoring_smoke import Monitoring, prepare_monitoring
+from failure_diagnostics import classify, container_fields
 
 
 def require(condition, reason):
@@ -104,6 +105,32 @@ class Stack:
         text = self.call("ps", "-a", "--format", "json")
         rows = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines()]
         return {row["Service"]: (row["State"], row["Health"], row["ExitCode"]) for row in rows}
+
+
+def report_monitoring_failure(stack, stage, error, report):
+    category = {
+        "pinned monitoring image acquisition": "Compose pull",
+        "optional monitoring container startup": "Compose up",
+        "optional monitoring readiness and privacy": "monitoring readiness probe",
+    }[stage]
+    status = error.returncode if isinstance(error, subprocess.CalledProcessError) else "unavailable"
+    deadline = "expired" if isinstance(error, subprocess.TimeoutExpired) else "not indicated"
+    report(f"Monitoring diagnostic: command={category}, exit={status}, deadline={deadline}, "
+           f"output category={classify(getattr(error, 'output', None))}.")
+    projection = ('{"Status":{{json .State.Status}},"ExitCode":{{json .State.ExitCode}},'
+                  '"OOMKilled":{{json .State.OOMKilled}},"Error":{{json .State.Error}},'
+                  '"Health":{{if .State.Health}}{"Status":{{json .State.Health.Status}}}{{else}}null{{end}}}')
+    for service in ("prometheus", "grafana"):
+        try:
+            identifier = stack.call("ps", "-a", "-q", service, timeout=5)
+            if not re.fullmatch(r"[0-9a-f]{12,64}", identifier):
+                report(f"Monitoring runtime {service}: container absent or identity unavailable.")
+                continue
+            evidence = command(["docker", "inspect", "--type", "container", "--format", projection,
+                                identifier], env=stack.env, timeout=5)
+            report(f"Monitoring runtime {service}: {container_fields(json.loads(evidence))}.")
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+            report(f"Monitoring runtime {service}: diagnostics unavailable.")
 
 
 class UnexpectedStatus(AssertionError):
@@ -1102,6 +1129,9 @@ def main():
                     local.write(error.output or "")
                     print(f"Private diagnostics: {local.name}")
             if stack:
+                if stack.monitor and stage in {"pinned monitoring image acquisition",
+                        "optional monitoring container startup", "optional monitoring readiness and privacy"}:
+                    report_monitoring_failure(stack, stage, error, report)
                 if os.environ.get("CI_KEEP_LOCAL_LOGS") == "1" and os.environ.get("GITHUB_ACTIONS") != "true":
                     try:
                         service_logs = stack.call("logs", "--no-color", "--tail", "120",

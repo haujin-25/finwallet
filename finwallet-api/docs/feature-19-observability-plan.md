@@ -154,3 +154,5 @@ The [distributed tracing verification report](feature-19-5-distributed-tracing-v
 ### Feature 19.6 optional monitoring
 
 The [monitoring verification report](feature-19-6-monitoring-verification.md) documents the optional private scrape network, image inventory, Grafana dashboards, completed expiry fixture and outstanding live deployment evidence.
+
+The [startup failure investigation](feature-19-6a-startup-failure-investigation.md) documents the diagnostic-only corrective candidate. Hosted reverification requires separate approval.
