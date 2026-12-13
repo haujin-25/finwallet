@@ -49,11 +49,14 @@ describe("Spring API upstream", () => {
     "https://user:fake-password@spring.test/api",
     "https://spring.test/api?token=fake-token",
     "https://spring.test/api#fragment",
-  ])("rejects credentials, query parameters, and fragments without echoing them", (value) => {
-    expect(() => springApiUrl(upstream(value), false)).toThrow(
-      /^FINWALLET_API_BASE_URL must omit credentials, query parameters, and fragments\.$/,
-    );
-  });
+  ])(
+    "rejects credentials, query parameters, and fragments without echoing them (case %#)",
+    (value) => {
+      expect(() => springApiUrl(upstream(value), false)).toThrow(
+        /^FINWALLET_API_BASE_URL must omit credentials, query parameters, and fragments\.$/,
+      );
+    },
+  );
 
   it("rejects HTTP in releases and rejects non-loopback HTTP in development", () => {
     expect(() => springApiUrl(upstream("http://localhost:8080/api"), true)).toThrow(

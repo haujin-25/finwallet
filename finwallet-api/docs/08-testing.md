@@ -2,7 +2,17 @@
 
 Use Java 21 and the [Maven Wrapper](../mvnw). Unit and standalone MVC tests exercise code with mocks. Spring integration tests use real PostgreSQL, Flyway migrations, Spring security filters and transactions. Use a disposable test database. Integration fixtures insert and remove records, and some deliberately create reconciliation discrepancies. Never point the suite at a shared or production database.
 
-After provisioning the database and exporting credentials as in [Getting started](01-getting-started.md):
+For complete local CI-equivalent verification, run `bash scripts/ci/local-backend.sh` with Docker running. It uses disposable databases and Redis, and enables the Redis and runtime-role checks. See the [integration infrastructure guide](feature-18-4-integration-infrastructure-verification.md).
+
+For CI security policy fixtures and live advisory assessment, follow the [Feature 18.7 verification guide](feature-18-7-security-and-ci-verification.md). The scanner requires fresh evidence and exits nonzero when a finding blocks verification.
+
+On macOS, check `command -v psql` and `psql --version` before running the disposable backend launcher. Homebrew libpq 17.4 was verified against PostgreSQL 15. [Remediation and verification](feature-18-7a-vulnerability-remediation.md)
+
+For current tool versions and exact CI reproduction commands, see the [Feature 18 handover](feature-18-8b-final-ci-cd-review.md#developer-reproduction).
+
+For a clean deployment, follow the [Compose and Playwright deployment smoke](feature-18-6-deployment-smoke-verification.md). It uses isolated volumes and exercises real restricted-role posting and HTTPS.
+
+For targeted Maven testing after provisioning a disposable database and exporting credentials as in [Getting started](01-getting-started.md):
 
 ```sh
 export SPRING_DATASOURCE_URL='jdbc:postgresql://127.0.0.1:5432/finwallet_test'

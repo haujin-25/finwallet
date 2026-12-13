@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: FinWallet
+    orgId: 1
+    folder: FinWallet
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/finwallet-dashboards

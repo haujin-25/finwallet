@@ -1,5 +1,12 @@
 package finwallet_api.funding.gateway;
 
+import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
+import finwallet_api.common.observability.TechnicalMetrics;
+import io.micrometer.core.instrument.MeterRegistry;
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.funding.entity.FundingType;
 import finwallet_api.funding.provider.PaymentProvider;
 import finwallet_gateway.protocol.GatewayProtocol;
@@ -29,8 +36,9 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     private final GatewaySettings settings;
     private final URI payments;
     private final HttpClient client;
+    private final MeterRegistry meters;
 
-    GatewayHttpAdapter(GatewaySettings settings, @Value("${finwallet.deployment-mode:production}") String mode) {
+    GatewayHttpAdapter(GatewaySettings settings, MeterRegistry meters, @Value("${finwallet.deployment-mode:production}") String mode) {
         if (!"local".equals(mode) || !GatewayProtocol.identifier(settings.merchant(), 100)) {
             throw new IllegalArgumentException("The HTTP payment simulator requires explicit local deployment mode and a merchant");
         }
@@ -40,6 +48,7 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
             throw new IllegalArgumentException("Gateway base URL must be an origin");
         }
         this.settings = settings;
+        this.meters = meters;
         this.payments = base.resolve("/payments");
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     }
@@ -84,9 +93,9 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     boolean initiate(Payment payment) {
         URI endpoint = payment.originalTransactionReference() == null ? payments : payments.resolve("/refunds");
         var request = request(endpoint).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(GatewayProtocol.JSON.writeValueAsBytes(payment))).build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(GatewayProtocol.JSON.writeValueAsBytes(payment)));
         try {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            var response = send(request, Operation.dispatch);
             if (response.statusCode() != 202 || response.body().length > GatewayProtocol.MAX_BODY) {
                 return false;
             }
@@ -102,9 +111,9 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     }
 
     SignedMessage retrieve(String transactionReference) {
-        var request = request(payments.resolve("/payments/" + transactionReference)).GET().build();
+        var request = request(payments.resolve("/payments/" + transactionReference)).GET();
         try {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            var response = send(request, Operation.retrieve);
             if (response.statusCode() == 204 || response.statusCode() == 404) {
                 return null;
             }
@@ -122,8 +131,36 @@ public class GatewayHttpAdapter implements PaymentProvider, DisposableBean {
     }
 
     private HttpRequest.Builder request(URI destination) {
-        return HttpRequest.newBuilder(destination).timeout(Duration.ofSeconds(3))
+        var request = HttpRequest.newBuilder(destination).timeout(Duration.ofSeconds(3))
                 .header("Authorization", "Bearer " + settings.apiSecret());
+        String correlation = correlationId();
+        if (valid(correlation)) request.header(OperationalLog.CORRELATION_HEADER, correlation);
+        return request;
+    }
+
+    private HttpResponse<byte[]> send(HttpRequest.Builder request, Operation operation)
+            throws IOException, InterruptedException {
+        long start = System.nanoTime();
+        try (var trace = OperationalTracing.start(Origin.backend,
+                OperationalTracing.Operation.valueOf(operation.name()), SpanKind.CLIENT, Context.current())) {
+            OperationalTracing.inject(request);
+            try {
+                var response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+                trace.httpStatus(response.statusCode());
+                TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
+                        start, response.statusCode(), null);
+                emit(Origin.backend, LogEvent.gateway_request, operation, httpOutcome(response.statusCode()),
+                        start, response.statusCode());
+                return response;
+            } catch (IOException | InterruptedException failure) {
+                trace.failed();
+                TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.valueOf(operation.name()),
+                        start, null, failure);
+                emit(Origin.backend, LogEvent.gateway_request, operation,
+                        failure instanceof InterruptedException ? Result.interrupted : Result.unavailable, start, null);
+                throw failure;
+            }
+        }
     }
 
     private static ResponseStatusException gatewayUnavailable() {

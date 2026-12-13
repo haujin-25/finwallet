@@ -1,6 +1,8 @@
 import type { z } from "zod";
 import { isReleaseRuntime, springApiUrl } from "@/config/upstream.server";
-import { reportRequestFailure } from "@/lib/request-diagnostics.server";
+import { reportRequestFailure, reportUpstreamCompletion } from "@/lib/request-diagnostics.server";
+
+import { withTrace } from "@/lib/tracing.server";
 
 import { parseSpringJson } from "./monetary-contract";
 
@@ -48,16 +50,29 @@ export type Result<T> = { ok: true; data: T } | { ok: false; status: number; mes
 
 export async function springRequest(path: string, options: RequestInit): Promise<Response | null> {
   const baseUrl = springApiUrl(process.env, isReleaseRuntime(process.env, import.meta.env.PROD));
-  try {
-    return await fetch(baseUrl + path, {
-      ...options,
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    reportRequestFailure("spring_api", "UPSTREAM_UNREACHABLE");
-    return null;
-  }
+  const started = performance.now();
+  return withTrace("spring_api", undefined, async () => {
+    try {
+      // Spring lacks a BFF service principal. Continue to link by its response ID.
+      const headers = new Headers(options.headers);
+      const traceHeaders = ["traceparent", "tracestate", "baggage"];
+      const removeTraceContext = traceHeaders.some((name) => headers.has(name));
+      if (removeTraceContext) {
+        for (const name of traceHeaders) headers.delete(name);
+      }
+      const response = await fetch(baseUrl + path, {
+        ...options,
+        ...(removeTraceContext && { headers }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+      reportUpstreamCompletion(response, started);
+      return response;
+    } catch {
+      reportRequestFailure("spring_api", "UPSTREAM_UNREACHABLE");
+      return null;
+    }
+  });
 }
 
 export async function springResult<T>(

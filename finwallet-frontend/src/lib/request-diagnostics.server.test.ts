@@ -3,6 +3,7 @@ import {
   handleRequest,
   installRequestConsoleGuard,
   reportRequestFailure,
+  reportUpstreamCompletion,
 } from "./request-diagnostics.server";
 import { writeDiagnostic, type Diagnostic } from "./diagnostics";
 
@@ -73,7 +74,14 @@ describe("request diagnostics", () => {
       event: "request_error",
       operation: "frontend_request",
       code: "SERVER_RESPONSE_FAILED",
+      errorCategory: "SERVER_RESPONSE_FAILED",
       requestId: secondId,
+      correlationId: secondId,
+      traceId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      spanId: expect.stringMatching(/^[0-9a-f]{16}$/),
+      level: "WARN",
+      outcome: "failed",
+      service: "finwallet-bff",
       status: 503,
       durationMs: expect.any(Number),
       timestamp: expect.any(String),
@@ -81,6 +89,37 @@ describe("request diagnostics", () => {
     const diagnosticAndResponses =
       JSON.stringify(records) + (await failed.text()) + (await second.text());
     for (const secret of secrets) expect(diagnosticAndResponses).not.toContain(secret);
+  });
+
+  it("links only a validated backend request ID on the configured response", async () => {
+    const sink = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const upstream = crypto.randomUUID();
+    const response = await handleRequest(() => {
+      reportUpstreamCompletion(
+        new Response(null, { status: 403, headers: { "x-request-id": upstream } }),
+        performance.now(),
+      );
+      reportUpstreamCompletion(
+        new Response(null, { headers: { "x-request-id": secrets[12] ?? "" } }),
+        performance.now(),
+      );
+      return new Response(null, { status: 200 });
+    }, validate);
+    const id = response.headers.get("x-request-id");
+    expect(id).not.toBe(upstream);
+    const records = sink.mock.calls.map(([line]) => JSON.parse(String(line)));
+    expect(records).toMatchObject([
+      {
+        event: "upstream_completed",
+        requestId: id,
+        downstreamRequestId: upstream,
+        outcome: "rejected",
+      },
+      { event: "upstream_completed", requestId: id },
+      { event: "request_completed", requestId: id },
+    ]);
+    expect(records[1]).not.toHaveProperty("downstreamRequestId");
+    expect(JSON.stringify(records)).not.toContain(secrets[12]);
   });
 
   it("never inspects circular or unexpected thrown values", async () => {
@@ -120,7 +159,7 @@ describe("request diagnostics", () => {
       await detached;
       reportRequestFailure("spring_api", "UPSTREAM_UNREACHABLE");
       expect(result.status).toBe(failed ? 500 : 200);
-      expect(sink).toHaveBeenCalledTimes(failed ? 1 : 0);
+      expect(sink).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -166,6 +205,10 @@ describe("request diagnostics", () => {
       event: "browser_error",
       operation: "route_boundary",
       code: "RENDER_FAILED",
+      errorCategory: "RENDER_FAILED",
+      level: "WARN",
+      outcome: "failed",
+      service: "finwallet-browser",
       timestamp: expect.any(String),
     });
   });

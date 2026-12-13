@@ -1,5 +1,7 @@
 package finwallet_api.transfer.service;
 
+import finwallet_api.common.observability.FinancialMetrics;
+import static finwallet_api.common.observability.OperationalLog.*;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.IdempotencyConflictException;
@@ -40,6 +42,7 @@ public class TransferService {
     private final TransferPolicy policy;
     private final TransferPostingTime postingTime;
     private final AuditService audit;
+    private final FinancialMetrics metrics;
 
     public TransferService(
             TransferRepository transferRepository,
@@ -48,7 +51,7 @@ public class TransferService {
             UserRepository userRepository,
             TransferPolicy policy,
             TransferPostingTime postingTime,
-            AuditService audit
+            AuditService audit, FinancialMetrics metrics
     ) {
         this.transferRepository = transferRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
@@ -57,10 +60,12 @@ public class TransferService {
         this.policy = policy;
         this.postingTime = postingTime;
         this.audit = audit;
+        this.metrics = metrics;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransferResponse transfer(Long senderUserId, TransferRequest request) {
+        long started = System.nanoTime();
         // Resolve IDs without placing unlocked Wallet entities in the persistence context.
         Long senderWalletId = walletRepository.findIdByUserId(senderUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Sender wallet not found"));
@@ -83,6 +88,8 @@ public class TransferService {
                 throw new IdempotencyConflictException(
                         "Idempotency key already used for a different transfer");
             }
+            metrics.transition(FinancialMetrics.Kind.transfer, FinancialMetrics.Transition.replayed);
+            afterCompletion(LogEvent.transfer, Operation.post_transfer, Result.replay, started);
             return toResponse(original);
         }
 
@@ -98,6 +105,8 @@ public class TransferService {
         TransferResponse response = post(wallets, new Transfer(generateReference(), senderWalletId, recipientWalletId,
                 request.amount(), wallets.sender().getCurrency(), request.description(), request.idempotencyKey(),
                 postingTime.now()));
+        metrics.transition(FinancialMetrics.Kind.transfer, FinancialMetrics.Transition.posted);
+        afterCompletion(LogEvent.transfer, Operation.post_transfer, Result.committed, started);
         audit.transferSucceeded(senderUserId, response.transferReference());
         return response;
     }
@@ -121,8 +130,15 @@ public class TransferService {
         // The first attempt holds both locks through commit. READ COMMITTED lets
         // a waiting attempt see the committed reversal before checking funds.
         return transferRepository.findByReversalOfTransferId(original.getId())
-                .map(this::toResponse)
-                .orElseGet(() -> post(wallets, Transfer.reversalOf(generateReference(), original, postingTime.now())));
+                .map(existing -> {
+                    metrics.transition(FinancialMetrics.Kind.reversal, FinancialMetrics.Transition.replayed);
+                    return toResponse(existing);
+                })
+                .orElseGet(() -> {
+                    var response = post(wallets, Transfer.reversalOf(generateReference(), original, postingTime.now()));
+                    metrics.transition(FinancialMetrics.Kind.reversal, FinancialMetrics.Transition.posted);
+                    return response;
+                });
     }
 
     private TransferResponse post(LockedWallets wallets, Transfer transfer) {

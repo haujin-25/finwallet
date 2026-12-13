@@ -12,6 +12,16 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.util.UUID;
+import org.slf4j.MDC;
+import finwallet_api.common.observability.OperationalLog;
+import finwallet_api.common.observability.OperationalTracing;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
+import finwallet_api.common.observability.TechnicalMetrics;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.util.concurrent.TimeUnit;
+import static finwallet_api.common.observability.OperationalLog.*;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,6 +45,8 @@ public final class GatewayServer implements AutoCloseable {
 
     private final HttpServer server;
     private final GatewayStore store;
+    private final JdbcTemplate readinessJdbc;
+    private final MeterRegistry meters;
     private final URI callback;
     private final String merchant;
     private final String apiSecret;
@@ -51,12 +63,12 @@ public final class GatewayServer implements AutoCloseable {
                          String apiSecret, String webhookSecret, Supplier<Scenario> scenario,
                          Duration delay, Duration retryBase, int maxAttempts) throws IOException {
         this(dataSource, address, callback, merchant, apiSecret, webhookSecret, scenario,
-                delay, retryBase, maxAttempts, null);
+                delay, retryBase, maxAttempts, null, null);
     }
 
     GatewayServer(DataSource dataSource, InetSocketAddress address, URI callback, String merchant,
                   String apiSecret, String webhookSecret, Supplier<Scenario> scenario,
-                  Duration delay, Duration retryBase, int maxAttempts, SSLContext tls) throws IOException {
+                  Duration delay, Duration retryBase, int maxAttempts, SSLContext tls, MeterRegistry meters) throws IOException {
         if (tls == null && (address.isUnresolved() || !address.getAddress().isLoopbackAddress())) {
             throw new IllegalArgumentException("Gateway listeners outside loopback require TLS");
         }
@@ -68,6 +80,7 @@ public final class GatewayServer implements AutoCloseable {
             throw new IllegalArgumentException("Invalid gateway settings");
         }
         this.store = new GatewayStore(dataSource);
+        this.meters = meters;
         this.callback = callback;
         this.merchant = merchant;
         this.apiSecret = apiSecret;
@@ -83,9 +96,9 @@ public final class GatewayServer implements AutoCloseable {
             https.setHttpsConfigurator(new HttpsConfigurator(tls));
             server = https;
         }
-        var jdbc = new JdbcTemplate(dataSource);
-        jdbc.setQueryTimeout(2);
-        server.createContext("/health/ready", exchange -> readiness(exchange, jdbc));
+        readinessJdbc = new JdbcTemplate(dataSource);
+        readinessJdbc.setQueryTimeout(2);
+        server.createContext("/health/ready", this::readiness);
         server.createContext(PATH, this::handle);
         server.createContext("/refunds", this::handle);
         server.setExecutor(requests);
@@ -103,6 +116,8 @@ public final class GatewayServer implements AutoCloseable {
     }
 
     public void deliverDue() {
+        long started = System.nanoTime();
+        String completion = "completed";
         try {
             store.retireExhausted(maxAttempts);
             for (int i = 0; i < 20; i++) {
@@ -110,15 +125,24 @@ public final class GatewayServer implements AutoCloseable {
                 if (job.isEmpty()) {
                     break;
                 }
-                dispatch(job.get());
+                try (var context = scope(null, null);
+                     var trace = OperationalTracing.start(Origin.gateway, OperationalTracing.Operation.callback,
+                             SpanKind.CLIENT, Context.root())) {
+                    dispatch(job.get(), trace);
+                }
             }
         } catch (RuntimeException failure) {
+            completion = "error";
             log.warn("Gateway outbox sweep failed ({})", failure.getClass().getSimpleName());
+        } finally {
+            recordTimer("finwallet.gateway.scheduled", "outbox", completion, started);
         }
     }
 
-    private void dispatch(GatewayStore.Delivery job) {
+    private void dispatch(GatewayStore.Delivery job, OperationalTracing.Boundary trace) {
         int code = 503;
+        long started = System.nanoTime();
+        Result outcome;
         try {
             var builder = HttpRequest.newBuilder(callback).timeout(Duration.ofSeconds(3))
                     .header("Content-Type", "application/json");
@@ -126,13 +150,26 @@ public final class GatewayServer implements AutoCloseable {
             var request = builder.header(GatewayProtocol.TIMESTAMP, sentAt)
                     .header(GatewayProtocol.SIGNATURE, GatewayProtocol.sign(webhookSecret, sentAt, job.payload()))
                     .POST(HttpRequest.BodyPublishers.ofByteArray(job.payload())).build();
-            code = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+            code = response.statusCode();
+            trace.httpStatus(code);
+            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.callback, started, code, null);
+            outcome = httpOutcome(code);
+            var upstreamIds = response.headers().allValues(REQUEST_HEADER);
+            String upstream = upstreamIds.size() == 1 ? upstreamIds.getFirst() : null;
+            if (valid(upstream)) MDC.put("downstreamRequestId", upstream);
         } catch (IOException unavailable) {
-            log.debug("Gateway webhook transport unavailable");
+            trace.failed();
+            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.callback, started, null, unavailable);
+            outcome = Result.unavailable;
         } catch (InterruptedException interrupted) {
+            trace.failed();
+            TechnicalMetrics.gatewayRequest(meters, TechnicalMetrics.Operation.callback, started, null, interrupted);
             Thread.currentThread().interrupt();
             return;
         }
+        emit(Origin.gateway, LogEvent.gateway_callback, Operation.callback, outcome, started,
+                outcome == Result.unavailable ? null : code);
         boolean delivered = code >= 200 && code < 300;
         boolean transientFailure = code == 408 || code == 429 || code >= 500;
         boolean dead = !delivered && (!transientFailure || job.attempt() >= maxAttempts);
@@ -140,59 +177,91 @@ public final class GatewayServer implements AutoCloseable {
         store.finish(job, delivered, dead, backoff);
     }
 
-    private void readiness(HttpExchange exchange, JdbcTemplate jdbc) throws IOException {
+    private void readiness(HttpExchange exchange) throws IOException {
         try (exchange) {
             if (!"/health/ready".equals(exchange.getRequestURI().getPath())
                     || !"GET".equals(exchange.getRequestMethod())) {
                 reply(exchange, 404, null);
                 return;
             }
-            int status;
-            try {
-                jdbc.queryForList("SELECT 1 FROM gateway_payments LIMIT 0");
-                status = 200;
-            } catch (org.springframework.dao.DataAccessException unavailable) {
-                status = 503;
-            }
-            reply(exchange, status, null);
+            reply(exchange, ready() ? 200 : 503, null);
+        }
+    }
+
+    boolean ready() {
+        try {
+            readinessJdbc.queryForList("SELECT 1 FROM gateway_payments LIMIT 0");
+            return true;
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            return false;
         }
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        try (exchange) {
-            if (!GatewayProtocol.equal("Bearer " + apiSecret, exchange.getRequestHeaders().getFirst("Authorization"))) {
-                reply(exchange, 401, null);
-                return;
-            }
+        String requestId = UUID.randomUUID().toString();
+        boolean authenticated = GatewayProtocol.equal("Bearer " + apiSecret,
+                exchange.getRequestHeaders().getFirst("Authorization"));
+        var values = exchange.getRequestHeaders().get(OperationalLog.CORRELATION_HEADER);
+        String parent = authenticated && values != null && values.size() == 1 ? values.getFirst() : null;
+        long start = System.nanoTime();
+        var operationName = switch (exchange.getRequestMethod()) {
+            case "GET" -> OperationalTracing.Operation.retrieve;
+            case "POST" -> OperationalTracing.Operation.dispatch;
+            default -> OperationalTracing.Operation.http;
+        };
+        try (var scope = OperationalLog.scope(requestId, parent);
+             var trace = OperationalTracing.start(Origin.gateway, operationName, SpanKind.SERVER,
+                     OperationalTracing.authenticatedParent(authenticated, exchange.getRequestHeaders().get("traceparent")));
+             exchange) {
+            exchange.getResponseHeaders().set(OperationalLog.REQUEST_HEADER, requestId);
+            exchange.getResponseHeaders().set(OperationalLog.CORRELATION_HEADER, correlationId());
             try {
-                String path = exchange.getRequestURI().getPath();
-                if ((PATH.equals(path) || "/refunds".equals(path)) && "POST".equals(exchange.getRequestMethod())) {
-                    initiate(exchange, "/refunds".equals(path));
-                } else if (path.startsWith(PATH + "/") && "GET".equals(exchange.getRequestMethod())) {
-                    String reference = path.substring(PATH.length() + 1);
-                    if (!GatewayProtocol.identifier(reference, 80)) {
-                        reply(exchange, 404, null);
-                        return;
-                    }
-                    var canonical = store.canonical(reference);
-                    if (canonical.isPresent()) {
-                        String sentAt = Long.toString(Instant.now().getEpochSecond());
-                        exchange.getResponseHeaders().set(GatewayProtocol.TIMESTAMP, sentAt);
-                        exchange.getResponseHeaders().set(GatewayProtocol.SIGNATURE,
-                                GatewayProtocol.sign(webhookSecret, sentAt, canonical.get()));
-                        reply(exchange, 200, canonical.get());
-                    } else {
-                        reply(exchange, 204, null);
-                    }
-                } else {
-                    reply(exchange, 404, null);
-                }
-            } catch (JacksonException malformed) {
-                reply(exchange, 400, null);
-            } catch (RuntimeException failure) {
-                log.warn("Gateway request could not be processed ({})", failure.getClass().getSimpleName());
-                reply(exchange, 503, null);
+                handlePayment(exchange, authenticated);
+            } finally {
+                int status = exchange.getResponseCode();
+                trace.httpStatus(status);
+                String operation = "POST".equals(exchange.getRequestMethod()) ? "submit"
+                        : "GET".equals(exchange.getRequestMethod()) ? "lookup" : "other";
+                recordTimer("finwallet.gateway.http.server", operation,
+                        status < 0 ? "transport_error" : status / 100 + "xx", start);
+                emit(Origin.gateway, LogEvent.http_completed, Operation.http,
+                        status < 0 ? Result.failed : httpOutcome(status), start, status < 0 ? null : status);
             }
+        }
+    }
+
+    private void handlePayment(HttpExchange exchange, boolean authenticated) throws IOException {
+        if (!authenticated) {
+            reply(exchange, 401, null);
+            return;
+        }
+        try {
+            String path = exchange.getRequestURI().getPath();
+            if ((PATH.equals(path) || "/refunds".equals(path)) && "POST".equals(exchange.getRequestMethod())) {
+                initiate(exchange, "/refunds".equals(path));
+            } else if (path.startsWith(PATH + "/") && "GET".equals(exchange.getRequestMethod())) {
+                String reference = path.substring(PATH.length() + 1);
+                if (!GatewayProtocol.identifier(reference, 80)) {
+                    reply(exchange, 404, null);
+                    return;
+                }
+                var canonical = store.canonical(reference);
+                if (canonical.isPresent()) {
+                    String sentAt = Long.toString(Instant.now().getEpochSecond());
+                    exchange.getResponseHeaders().set(GatewayProtocol.TIMESTAMP, sentAt);
+                    exchange.getResponseHeaders().set(GatewayProtocol.SIGNATURE,
+                            GatewayProtocol.sign(webhookSecret, sentAt, canonical.get()));
+                    reply(exchange, 200, canonical.get());
+                } else {
+                    reply(exchange, 204, null);
+                }
+            } else {
+                reply(exchange, 404, null);
+            }
+        } catch (JacksonException malformed) {
+            reply(exchange, 400, null);
+        } catch (RuntimeException failure) {
+            reply(exchange, 503, null);
         }
     }
 
@@ -213,6 +282,16 @@ public final class GatewayServer implements AutoCloseable {
         }
         reply(exchange, 202, GatewayProtocol.JSON.writeValueAsBytes(
                 new Acknowledgment(payment.transactionReference(), payment.instructionReference())));
+    }
+
+    private void recordTimer(String name, String operation, String result, long started) {
+        if (meters == null) return;
+        try {
+            meters.timer(name, "operation", operation, "result", result)
+                    .record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+        } catch (RuntimeException ignored) {
+            // Telemetry cannot change the response or outbox result.
+        }
     }
 
     private static void reply(HttpExchange exchange, int status, byte[] body) throws IOException {

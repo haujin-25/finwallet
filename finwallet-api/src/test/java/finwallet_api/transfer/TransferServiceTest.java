@@ -1,5 +1,7 @@
 package finwallet_api.transfer;
 
+import static org.mockito.Mockito.mock;
+import finwallet_api.common.observability.FinancialMetrics;
 import finwallet_api.audit.service.AuditService;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.IdempotencyConflictException;
@@ -77,7 +79,7 @@ class TransferServiceTest {
     void setUp() {
         lenient().when(postingTime.now()).thenReturn(OffsetDateTime.now());
         transferService = new TransferService(
-                transferRepository, ledgerEntryRepository, walletRepository, userRepository, policy, postingTime, audit);
+                transferRepository, ledgerEntryRepository, walletRepository, userRepository, policy, postingTime, audit, mock(FinancialMetrics.class));
 
         senderWallet = new Wallet();
         senderWallet.setId(1L);

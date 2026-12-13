@@ -1,5 +1,6 @@
 package finwallet_api.transfer;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import finwallet_api.common.exception.CurrencyMismatchException;
 import finwallet_api.common.exception.InactiveWalletException;
 import finwallet_api.common.exception.InsufficientFundsException;
@@ -50,6 +51,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TransferReversalIntegrationTest {
 
+    @Autowired private MeterRegistry meters;
+
+    private double postedReversals() {
+        var metric = meters.find("finwallet.financial.transitions")
+                .tags("kind", "reversal", "outcome", "posted").counter();
+        return metric == null ? 0 : metric.count();
+    }
+
     @Autowired private TransferService service;
     @Autowired private TransferRepository transfers;
     @Autowired private LedgerReconciliationService reconciliation;
@@ -94,6 +103,7 @@ class TransferReversalIntegrationTest {
 
     @Test
     void fullReversalRestoresBalancesAndPreservesOriginalHistory() throws Exception {
+        double posted = postedReversals();
         var baseline = reconciliation.reconcile();
         TransferResponse original = send(alice, bob, 5000L, "original");
         Transfer originalRow = find(original);
@@ -118,6 +128,7 @@ class TransferReversalIntegrationTest {
                         tuple("CREDIT", alice.walletId(), 5000L, "MYR"));
         assertState(5000L, 0L, 0L, 2, 4);
         assertThat(service.reverse(original.transferReference())).isEqualTo(reversal);
+        assertThat(postedReversals() - posted).isEqualTo(1);
         assertState(5000L, 0L, 0L, 2, 4);
 
         mvc.perform(get("/api/transfers/me").header("Authorization", authorization(alice)))

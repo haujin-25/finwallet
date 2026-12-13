@@ -94,9 +94,9 @@ API URLs must omit embedded credentials, query parameters, and fragments. Vite u
 
 For intentional mock development, run `VITE_USE_MOCK_API=true bun run dev`. Mock development requires no Spring upstream. Run `bun run test` for isolated Vitest checks. Vitest skips environment files. API tests use stubbed settings and mocked Spring requests.
 
-For CI, run `bun install --frozen-lockfile`, then `bun run lint`, `bun run test`, `bun x --no-install tsc --noEmit`, and `bun run build`. The build succeeds without a runtime upstream and rejects invalid public settings and an enabled mock flag. `bun run build:dev` still produces a release artifact with the same restrictions.
+The frontend CI job pins Bun 1.4.4 and Node 22.23.5. From a clean checkout, run `CI_DIAGNOSTICS_DIR="$(mktemp -d)" bash scripts/ci/frontend.sh` to reproduce the frozen install, zero-warning lint, type checking, Vitest evidence checks and compiled Node release checks. The build succeeds without a runtime upstream and rejects invalid public settings and an enabled mock flag. `bun run build:dev` still produces a release artifact with the same restrictions. [Frontend CI verification](../finwallet-api/docs/feature-18-3-frontend-ci-verification.md)
 
-For the current single-process BFF deployment, build with `NITRO_PRESET=node-server bun run build` and start the artifact with `node .output/server/index.mjs`. The generic build also checks the default Worker bundle. The process-local session store is intended for one long-lived Node server.
+For the current single-process BFF deployment, build with `NITRO_PRESET=node-server bun run build` and start the artifact with `node .output/server/index.mjs`. The generic build also checks the default Worker bundle. The process-local session store is intended for one long-lived Node server. To verify this compiled artifact against a disposable backend over HTTPS in Firefox, see the [deployment smoke guide](../finwallet-api/docs/feature-18-6-deployment-smoke-verification.md).
 
 Set `FINWALLET_API_BASE_URL` in the deployed server environment or the deployment platform’s runtime bindings. The first application request validates it and fails with HTTP 500 and an `INVALID_RELEASE_CONFIGURATION` diagnostic if it is missing or invalid. The browser receives a generic server error. The deployed frontend must also be served over HTTPS for the Secure session cookie. Update public settings by rebuilding and runtime settings by updating the deployed environment.
 
@@ -156,3 +156,9 @@ Host-level logs outside the application request context remain managed by the de
 FinWallet is an actively developed fintech engineering portfolio project.
 
 The application is intended for learning and demonstration, not production financial services.
+
+Feature 18.7A patches frontend dependencies using Bun 1.4.4 and preserves the Node 22.23.5 runtime. Use the committed lockfile with `bun install --frozen-lockfile`. [Security remediation](../finwallet-api/docs/feature-18-7a-vulnerability-remediation.md)
+
+See the [Feature 18 CI handover](../finwallet-api/docs/feature-18-8b-final-ci-cd-review.md) for clean frontend verification, browser smoke and hosted results.
+
+For production BFF request IDs, upstream diagnostic links and the safe operational log contract, see the [Feature 19.2 verification report](../finwallet-api/docs/feature-19-2-logging-and-correlation-verification.md).

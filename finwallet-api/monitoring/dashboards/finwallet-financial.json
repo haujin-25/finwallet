@@ -1,0 +1,590 @@
+{
+  "uid": "finwallet-financial",
+  "title": "FinWallet Financial Operations",
+  "tags": [
+    "finwallet"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": false,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Transfer attempts",
+      "description": "Process-local request count. Restarts reset counters. Attempts include rejected and replayed requests.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_transfer_attempts_total{job=\"finwallet-backend\"}",
+          "legendFormat": "attempts",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Transfer and reversal transitions",
+      "description": "Posted transfers, committed reversals and replays are separate series.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_financial_transitions_total{job=\"finwallet-backend\",kind=~\"transfer|reversal\"}",
+          "legendFormat": "{{kind}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Transfer request outcomes",
+      "description": "Application request counts by bounded outcome. Business rejections do not imply a ledger write.",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_transfer_request_seconds_count{job=\"finwallet-backend\"}",
+          "legendFormat": "{{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Deposit and refund settlements",
+      "description": "Newly committed postings by operation type. The ledger remains authoritative.",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_financial_transitions_total{job=\"finwallet-backend\",kind=~\"deposit|refund\",outcome=\"settled\"}",
+          "legendFormat": "{{kind}} settled",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Withdrawal transitions",
+      "description": "Reservation, dispatch and definitive settlement are distinct. These process-local counts reset.",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_financial_transitions_total{job=\"finwallet-backend\",kind=\"withdrawal\"}",
+          "legendFormat": "{{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Pending and unresolved withdrawals",
+      "description": "One series per database observer. Missing, NaN and stale snapshots remain gaps. Do not sum replicas.",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_withdrawals_pending{job=\"finwallet-backend\"} and on (job, instance) ((time() - finwallet_withdrawals_snapshot_timestamp_seconds{job=\"finwallet-backend\"}) < 120) and on (job, instance) (up{job=\"finwallet-backend\"} == 1)",
+          "legendFormat": "pending {{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "finwallet_withdrawals_unknown{job=\"finwallet-backend\"} and on (job, instance) ((time() - finwallet_withdrawals_snapshot_timestamp_seconds{job=\"finwallet-backend\"}) < 120) and on (job, instance) (up{job=\"finwallet-backend\"} == 1)",
+          "legendFormat": "unknown {{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Oldest unresolved withdrawal",
+      "description": "Zero means a fresh snapshot found no unknown withdrawals.",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_withdrawals_oldest_unknown_age_seconds{job=\"finwallet-backend\"} and on (job, instance) ((time() - finwallet_withdrawals_snapshot_timestamp_seconds{job=\"finwallet-backend\"}) < 120) and on (job, instance) (up{job=\"finwallet-backend\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Withdrawal snapshot age and truncation",
+      "description": "Snapshots refresh every minute. At 120 seconds the data is stale. No sample means freshness is unknown.",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - finwallet_withdrawals_snapshot_timestamp_seconds{job=\"finwallet-backend\"}",
+          "legendFormat": "age {{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Withdrawal snapshot truncated",
+      "description": "One indicates the bounded database snapshot exceeded its limit. Gaps indicate unavailable data.",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_withdrawals_snapshot_truncated{job=\"finwallet-backend\"} and on (job, instance) ((time() - finwallet_withdrawals_snapshot_timestamp_seconds{job=\"finwallet-backend\"}) < 120) and on (job, instance) (up{job=\"finwallet-backend\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Provider verification",
+      "description": "Verification evidence counts by outcome. A verified request does not imply a committed financial outcome.",
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_provider_verification_total{job=\"finwallet-backend\"}",
+          "legendFormat": "{{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "finwallet_provider_receipts_total{job=\"finwallet-backend\"}",
+          "legendFormat": "receipt {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Mean observed settlement age",
+      "description": "Mean since process start for completed observations, measured from persisted creation to resolution.",
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_funding_settlement_age_seconds_sum{job=\"finwallet-backend\"} / finwallet_funding_settlement_age_seconds_count{job=\"finwallet-backend\"}",
+          "legendFormat": "{{kind}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Settlement age observations",
+      "description": "Every newly settled operation records at most one eligible observation.",
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_funding_settlement_age_seconds_count{job=\"finwallet-backend\"}",
+          "legendFormat": "{{kind}} {{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Reconciliation executions",
+      "description": "Clean, discrepancy and failed runs have separate outcomes.",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_reconciliation_execution_seconds_count{job=\"finwallet-backend\"}",
+          "legendFormat": "{{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Age of last successful reconciliation",
+      "description": "No value before success in this process. Use this age beside the historical discrepancy result. There is no production freshness SLA.",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - finwallet_reconciliation_last_success_timestamp_seconds{job=\"finwallet-backend\"}",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Discrepancies in last successful report",
+      "description": "Historical observation only. A zero does not indicate current ledger health. Check report age and the authoritative report.",
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "finwallet-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 3,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "finwallet_reconciliation_discrepancies{job=\"finwallet-backend\"} and on (job, instance) (up{job=\"finwallet-backend\"} == 1)",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "finwallet-prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 package finwallet_api.transfer;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import finwallet_api.common.security.JwtService;
 import com.jayway.jsonpath.JsonPath;
 import finwallet_api.transfer.entity.LedgerEntry;
@@ -47,6 +48,18 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @SpringBootTest
 @AutoConfigureMockMvc
 class TransferConcurrencyTest {
+
+    @Autowired private MeterRegistry meters;
+
+    private long requestTimers(String outcome) {
+        var timer = meters.find("finwallet.transfer.request").tag("outcome", outcome).timer();
+        return timer == null ? 0 : timer.count();
+    }
+
+    private double transitionCount(String kind, String outcome) {
+        var meter = meters.find("finwallet.financial.transitions").tags("kind", kind, "outcome", outcome).counter();
+        return meter == null ? 0 : meter.count();
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -140,6 +153,8 @@ class TransferConcurrencyTest {
 
     @Test
     void concurrentTransfersFromSameSenderCannotOverspend() throws Exception {
+        double posted = transitionCount("transfer", "posted");
+        long insufficient = requestTimers("insufficient_funds");
         List<Callable<MvcResult>> requests = IntStream.range(0, 10)
                 .mapToObj(index -> request(tokenA, userC.getEmail(), 8000L, "Transfer", "spend-" + index))
                 .toList();
@@ -149,10 +164,16 @@ class TransferConcurrencyTest {
         assertThat(results).filteredOn(result -> result.getResponse().getStatus() == 201).hasSize(6);
         assertThat(results).filteredOn(result -> result.getResponse().getStatus() == 422).hasSize(4);
         assertBalancesAndLedger(6, 2000L, 50000L, 48000L);
+        assertThat(transitionCount("transfer", "posted") - posted).isEqualTo(6);
+        assertThat(requestTimers("insufficient_funds") - insufficient).isEqualTo(4);
     }
 
     @Test
     void concurrentIdenticalRequestsReplayOneTransferEvenAfterFundsAreSpent() throws Exception {
+        double posted = transitionCount("transfer", "posted");
+        double replays = transitionCount("transfer", "replayed");
+        var attempts = meters.counter("finwallet.transfer.attempts");
+        double initialAttempts = attempts.count();
         Callable<MvcResult> transfer = request(tokenA, userC.getEmail(), 50000L, "Same request", "shared-key");
         List<MvcResult> results = runConcurrently(List.of(transfer, transfer, transfer, transfer, transfer));
 
@@ -168,16 +189,21 @@ class TransferConcurrencyTest {
                 WHERE event_type = 'TRANSFER' AND actor_user_id = ? AND outcome = 'SUCCESS'
                 """, String.class, userA.getId())).containsExactly(reference);
         assertBalancesAndLedger(1, 0L, 50000L, 50000L);
+        assertThat(transitionCount("transfer", "posted") - posted).isEqualTo(1);
+        assertThat(transitionCount("transfer", "replayed") - replays).isEqualTo(4);
+        assertThat(attempts.count() - initialAttempts).isEqualTo(5);
     }
 
     @Test
     void concurrentSameKeyWithDifferentDescriptionsReturnsConflict() throws Exception {
+        long conflicts = requestTimers("conflict");
         List<MvcResult> results = runConcurrently(List.of(
                 request(tokenA, userC.getEmail(), 50000L, "First description", "conflict"),
                 request(tokenA, userC.getEmail(), 50000L, "Second description", "conflict")));
 
         assertThat(results).extracting(result -> result.getResponse().getStatus())
                 .containsExactlyInAnyOrder(201, 409);
+        assertThat(requestTimers("conflict") - conflicts).isEqualTo(1);
         assertBalancesAndLedger(1, 0L, 50000L, 50000L);
     }
 

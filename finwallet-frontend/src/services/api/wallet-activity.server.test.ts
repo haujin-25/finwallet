@@ -87,7 +87,7 @@ describe("Spring wallet activity", () => {
     { page: -1, size: 20 },
     { page: 0, size: 101 },
     { page: 2147483648, size: 10 },
-  ])("rejects invalid pagination without calling Spring", async (input) => {
+  ])("rejects invalid pagination without calling Spring (case %#)", async (input) => {
     expect(await readWalletActivity({ ...input, sessionVersion })).toMatchObject({
       ok: false,
       status: 400,

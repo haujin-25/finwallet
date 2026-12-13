@@ -109,7 +109,7 @@ describe("Spring transfer submission", () => {
     [409, "Sender wallet is not active", "Both wallets must be active"],
     [409, "Recipient wallet is not active", "Both wallets must be active"],
     [422, "Insufficient funds in sender wallet", "Insufficient available balance"],
-  ])("maps Spring's %i rejection", async (status, body, expected) => {
+  ])("maps Spring's %i rejection (case %#)", async (status, body, expected) => {
     fetchSpring.mockResolvedValueOnce(new Response(body, { status }));
     const result = await sendTransfer({ sessionVersion, accountEmail, request });
     expect(result).toMatchObject({ outcome: "rejected", status });

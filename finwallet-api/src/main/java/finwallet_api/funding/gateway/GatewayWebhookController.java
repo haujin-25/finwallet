@@ -1,5 +1,6 @@
 package finwallet_api.funding.gateway;
 
+import finwallet_api.common.observability.FinancialMetrics;
 import finwallet_api.funding.dto.FundingResponse;
 import finwallet_api.funding.dto.RefundResponse;
 import finwallet_api.funding.entity.FundingOperation;
@@ -32,26 +33,36 @@ public class GatewayWebhookController {
     private final FundingOperationRepository operations;
     private final FundingProviderEventRepository events;
     private final WithdrawalQueries clock;
+    private final FinancialMetrics metrics;
 
     GatewayWebhookController(GatewayHttpAdapter adapter, FundingSettlementService settlement,
                              FundingOperationRepository operations, FundingProviderEventRepository events,
-                             WithdrawalQueries clock) {
+                             WithdrawalQueries clock, FinancialMetrics metrics) {
         this.adapter = adapter;
         this.settlement = settlement;
         this.operations = operations;
         this.events = events;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @PostMapping(path = "/api/webhooks/gateway", consumes = "application/json")
     public ResponseEntity<Void> receive(HttpServletRequest request) throws IOException {
         byte[] body = request.getInputStream().readNBytes(GatewayProtocol.MAX_BODY + 1);
         if (body.length > GatewayProtocol.MAX_BODY) {
+            metrics.notificationRejected();
             return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE).build();
         }
-        var signed = new GatewayHttpAdapter.SignedMessage(body, singleHeader(request, GatewayProtocol.TIMESTAMP),
-                singleHeader(request, GatewayProtocol.SIGNATURE));
-        var event = adapter.decode(signed);
+        GatewayHttpAdapter.SignedMessage signed;
+        GatewayProtocol.Event event;
+        try {
+            signed = new GatewayHttpAdapter.SignedMessage(body, singleHeader(request, GatewayProtocol.TIMESTAMP),
+                    singleHeader(request, GatewayProtocol.SIGNATURE));
+            event = adapter.decode(signed);
+        } catch (ResponseStatusException rejected) {
+            metrics.notificationRejected();
+            throw rejected;
+        }
         settlement.acceptEvidence(event.instructionReference(), signed);
         return ResponseEntity.noContent().build();
     }
