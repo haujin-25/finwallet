@@ -107,10 +107,12 @@ run_maven() {
     env -i "${maven_env[@]}" ./mvnw "${maven_flags[@]}" "$@" >"$scratch/$stage.log" 2>&1
 }
 stage=flyway-bootstrap
+bootstrap_xml=target/surefire-reports/TEST-finwallet_api.FinwalletApiApplicationTests.xml
+rm -f -- "$bootstrap_xml"
 bootstrap_status=0
 run_maven -Dtest=FinwalletApiApplicationTests test || bootstrap_status=$?
 if ((bootstrap_status != 0)); then
-    category=$(python3 scripts/ci/failure_diagnostics.py "$scratch/$stage.log") || category=unavailable
+    category=$(python3 scripts/ci/failure_diagnostics.py "$scratch/$stage.log" "$bootstrap_xml") || category=unavailable
     record "Bootstrap command: Maven Spring context test; exit=$bootstrap_status; deadline=not imposed by launcher."
     record "Bootstrap classification: $category. PostgreSQL, Redis and fixture-role login passed before Maven."
     exit "$bootstrap_status"

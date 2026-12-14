@@ -54,3 +54,36 @@ git push origin feature/19-observability
 ```
 
 The push should trigger one pull-request synchronization run on [draft PR #2](https://github.com/haujin-25/finwallet/pull/2). Match the hosted checkout tree to the candidate and require complete backend and frontend regressions, all seven image scans, and every existing deployment gate, including monitoring readiness, authenticated queries and isolation, dashboard provisioning, expiry and signed settlement, browser coverage, restart and fresh zero-discrepancy authoritative reconciliation. The aggregate release gate must still reject policy blockers. Failed stages must retain bounded evidence and clean up.
+
+## Authorized hosted reverification
+
+[Run 49149233712, attempt 1](https://github.com/haujin-25/finwallet/actions/runs/49149233712) ran on GitHub-hosted Ubuntu 24.04 Linux AMD64 for commit `518d489c5cb4afc16346052682f34a8282ef30c1` on [draft PR #2](https://github.com/haujin-25/finwallet/pull/2). The synthetic merge checkout had the same tree as the candidate, `3e92186e005201f2a4f0266d9f9a06b63a9bbccc`. The approved nine paths above were the exact commit inventory. Pre-push checks passed 48 Python fixtures, Python and shell syntax, actionlint and whitespace validation. Trivy 0.76.2 found zero credentials across 534 checkout paths and in the downloaded sanitized artifacts. The focused local results were reused.
+
+| Mandatory job | Duration | Result |
+| --- | ---: | --- |
+| Backend regression | 25s | Failed during Flyway bootstrap. Full Maven and the final 33-suite, 204-case inventory were not reached. |
+| Frontend regression | 47s | Passed 158 tests across 17 files, 147 mandatory cases across 15 files, frozen installation, lint, types, build and compiled-runtime verification. |
+| Dependency and secret verification | 23s | Passed all five scan targets, with zero findings. |
+| Docker build verification | 1m 35s | All three builds and AMD64, Java 21.0.13.1 and UID:GID 10001:10001 inspections passed. All seven image scans completed. The policy rejected 164 blocking records. |
+| Deployment topology verification | 1m 16s | Failed at Compose config and image rebuild. Disposable cleanup passed. |
+| Required verification | 2s | Failed on backend bootstrap, deployment and completed image policy rejection. |
+
+PostgreSQL, Redis, role creation and fixture login passed. The recurring Maven Spring context bootstrap exited 1. The new retained classification was unclassified and the launcher imposed no deadline. The evidence does not establish the Maven failure cause.
+
+The deployment job reported CalledProcessError at the combined Compose configuration and image rebuild stage. The artifact does not identify the specific failing command, numeric exit or underlying cause. This failure precedes the former monitoring startup stage and does not establish a recurrence of the intermittent Docker build finding. The new monitoring startup diagnostics were not exercised. No deployment application startup, migrations, restricted-role or TLS smoke, registration, financial independence, monitoring acquisition/startup/readiness, authenticated scrapes, isolation checks, dashboard provisioning or queries, monitoring persistence, live traces or expiry, financial regression, browser scenarios, restart reconstruction or authoritative reconciliation was reached. No screenshots were captured. Cleanup confirmed removal of the disposable Compose containers, volumes and networks.
+
+Trivy 0.76.2 recorded a vulnerability database update of 2026-12-13 13:00:50 UTC and Java database update of 2026-12-13 00:59:35 UTC. These are complete AMD64 results, with zero active exceptions.
+
+| Target | Image ID | Critical | High | Medium | Low | Unknown |
+| --- | --- | ---: | ---: | ---: | ---: |
+| backend | `sha256:6a175eb3061bc3f5484f4656ddf4d4164c40e8180441c7cadd68e9a2eaa1ac15` | 0 | 3 | 165 | 29 | 0 |
+| gateway | `sha256:8162a09777e7716cfe7c5d2eddeaffcb05a07e28c51bc8e6c586d7ef18e79d23` | 0 | 3 | 165 | 29 | 0 |
+| migrator | `sha256:c422e2d0fdb2fd6afefea97146bf4d041ae4d3fede741e70d1be154152004e8f` | 0 | 3 | 167 | 29 | 0 |
+| postgres | `sha256:52038f9623b193c40244a62b097ce6e229719fcbfa575fe930e358eecac7f1ff` | 4 | 126 | 275 | 215 | 31 |
+| redis | `sha256:bb8953020f6597e47d5d699a9910a25d77a69608dbd58e0f722940598ed85fc0` | 0 | 7 | 11 | 10 | 0 |
+| prometheus | `sha256:1ba6092485e679637f4d2fb8f2e0d83706bec6b139908a1f9910d9b424e80941` | 0 | 8 | 7 | 0 | 16 |
+| grafana | `sha256:f1dd65ff10c3663ebbc4e0b72ef1206f1d114028093a8a08546638901d0a4464` | 0 | 10 | 26 | 10 | 113 |
+
+The nine application-image records still represent CVE-2026-136270 across libc-bin, libc6 and locales in each image. Prometheus increased from six to eight blocking records. All earlier reliability findings remain open. Neither historical startup cause was established, and the earlier registration timeout remains unexplained.
+
+**Disposition.** Feature 19.5 full tracing acceptance incomplete. Feature 19.6 hosted verification and deployment acceptance incomplete. Application not ready for release. Feature 19.7 not ready. The results remain local documentation edits after the single approved commit, push and run.

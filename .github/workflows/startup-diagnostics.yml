@@ -1,0 +1,164 @@
+name: FinWallet isolated startup diagnostics
+
+on:
+  push:
+    branches: [ci/feature-19-6b-startup-diagnostics]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Isolated Maven bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15-bookworm
+        env:
+          POSTGRES_DB: finwallet_ci
+          POSTGRES_USER: finwallet_ci_bootstrap
+          POSTGRES_PASSWORD: disposable-ci-bootstrap
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U finwallet_ci_bootstrap -d finwallet_ci"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+      redis:
+        image: redis:7.4-alpine
+        ports: [6379/tcp]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    defaults:
+      run:
+        working-directory: finwallet-api
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21.0.13'
+          cache: maven
+          cache-dependency-path: |
+            finwallet-api/pom.xml
+            finwallet-api/.mvn/wrapper/maven-wrapper.properties
+      - name: Record checkout tree
+        run: git rev-parse 'HEAD^{tree}'
+      - name: Run exact backend bootstrap
+        env:
+          CI_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          CI_REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+          CI_POSTGRES_PASSWORD: disposable-ci-bootstrap
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-backend
+        run: |
+          set -eu
+          launcher=scripts/ci/.bootstrap-diagnostic.sh
+          trap 'rm -f -- "$launcher"' EXIT
+          awk '/^stage=runtime-grants$/{exit} {print}' scripts/ci/backend.sh > "$launcher"
+          bash "$launcher"
+      - name: Retain sanitized verification evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: isolated-bootstrap
+          path: ${{ runner.temp }}/finwallet-backend/summary.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+
+  deployment:
+    name: Isolated Compose and monitoring startup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Record checkout tree
+        run: git rev-parse 'HEAD^{tree}'
+      - name: Run isolated deployment startup stages
+        env:
+          CI_DIAGNOSTICS_DIR: ${{ runner.temp }}/finwallet-isolated-deployment
+          PYTHONPATH: finwallet-api/scripts/ci
+        run: |
+          python3 -B - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import subprocess
+          from tempfile import TemporaryDirectory
+          from deployment_smoke import (Stack, command, prepare_application_images, report_monitoring_failure,
+                                        require, verify_topology)
+          from failure_diagnostics import subprocess_fields
+
+          os.umask(0o077)
+          evidence = Path(os.environ["CI_DIAGNOSTICS_DIR"])
+          evidence.mkdir(parents=True, exist_ok=True)
+          summary = evidence / "summary.txt"
+
+          def report(line):
+              print(line, flush=True)
+              with summary.open("a") as out:
+                  out.write(line + "\n")
+
+          result = 1
+          with TemporaryDirectory(prefix="finwallet-topology-") as temporary:
+              stack = Stack(Path(temporary), "linux/amd64", monitoring=True)
+              stack.monitor.report = report
+              stage = "application configuration and image build"
+              last = "owned project setup"
+              monitoring_stages = {"pinned monitoring image acquisition", "optional monitoring container startup",
+                                   "optional monitoring readiness and privacy"}
+              try:
+                  prepare_application_images(stack, "linux/amd64", report)
+                  last = stage
+                  stage = "Compose startup and deployed privileges"
+                  stack.call("up", "-d", "--no-build", "--wait", "--wait-timeout", "180", "backend", timeout=210)
+                  verify_topology(stack, report)
+                  report("Application startup prerequisites passed.")
+                  last = stage
+                  stage = "pinned monitoring image acquisition"
+                  stack.call("pull", "prometheus", "grafana", timeout=300)
+                  report("Pinned monitoring images acquired.")
+                  last = stage
+                  stage = "optional monitoring container startup"
+                  stack.call("up", "-d", "--no-deps", "--pull", "never", "prometheus", "grafana")
+                  for service in ("prometheus", "grafana"):
+                      require(stack.statuses().get(service, ("",))[0] == "running",
+                              "Monitoring container did not enter running state.")
+                  report("Prometheus and Grafana containers running.")
+                  last = stage
+                  stage = "optional monitoring readiness and privacy"
+                  stack.monitor.ready()
+                  report("Monitoring readiness and authenticated scrapes passed.")
+                  result = 0
+              except (OSError, subprocess.SubprocessError, AssertionError, ValueError, KeyError) as error:
+                  report(f"Failed stage: {stage}; last success={last}; {subprocess_fields(error)}.")
+                  if stage in monitoring_stages:
+                      report_monitoring_failure(stack, stage, error, report)
+                  if isinstance(error, subprocess.CalledProcessError) and 0 < error.returncode < 256:
+                      result = error.returncode
+              finally:
+                  try:
+                      stack.call("down", "--volumes", "--rmi", "local", "--remove-orphans", "--timeout", "8",
+                                 timeout=80)
+                      for kind in ("ps", "volume", "network"):
+                          args = ("ps", "-aq") if kind == "ps" else (kind, "ls", "-q")
+                          require(not command(["docker", *args, "--filter",
+                                               f"label=com.docker.compose.project={stack.project}"], env=stack.env),
+                                  "Project resources remain after teardown.")
+                      report("Cleanup: disposable Compose containers, volumes and networks removed.")
+                  except (OSError, subprocess.SubprocessError, AssertionError):
+                      report("Cleanup failed for the isolated verification project.")
+                      result = result or 1
+          raise SystemExit(result)
+          PYTHON
+      - name: Retain sanitized deployment diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: isolated-deployment
+          path: ${{ runner.temp }}/finwallet-isolated-deployment/summary.txt
+          retention-days: 14
+          if-no-files-found: error

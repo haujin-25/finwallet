@@ -179,3 +179,5 @@ Trivy 0.76.2 reported CVE-2026-136270 in three installed Ubuntu packages per app
 **Disposition.** Feature 19.6 implementation submitted. Hosted verification and deployment acceptance remain incomplete. Application release remains blocked. Feature 19.7 is not ready.
 
 The [Feature 19.6A investigation](feature-19-6a-startup-failure-investigation.md) records successful focused bootstrap and Prometheus reproductions and prepares bounded startup diagnostics. The hosted failure causes and deployment acceptance remain open.
+
+The corrective run failed at Compose configuration and image rebuild before monitoring or deployment acceptance checks. See the [authorized hosted reverification](feature-19-6a-startup-failure-investigation.md#authorized-hosted-reverification).

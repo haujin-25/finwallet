@@ -34,7 +34,7 @@ def command(args, **options):
 
 from deployment_tracing import bff_chain, child, expiry_root_matches, gateway_chain, log_associates
 from monitoring_smoke import Monitoring, prepare_monitoring
-from failure_diagnostics import classify, container_fields
+from failure_diagnostics import classify, compose_build_details, container_fields, subprocess_fields
 
 
 def require(condition, reason):
@@ -105,6 +105,32 @@ class Stack:
         text = self.call("ps", "-a", "--format", "json")
         rows = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines()]
         return {row["Service"]: (row["State"], row["Health"], row["ExitCode"]) for row in rows}
+
+
+def prepare_application_images(stack, platform, report):
+    last = "artifact prerequisites"
+    for category, args, options in (
+        ("Compose configuration validation", ("config", "--quiet"), {}),
+        ("Compose application image build", ("--progress", "plain", "build", "backend", "gateway",
+                                                "backend-migrate", "gateway-migrate"), {"timeout": 1200}),
+    ):
+        try:
+            output = stack.call(*args, **options)
+        except (OSError, subprocess.SubprocessError) as error:
+            try:
+                report(f"Application image diagnostic: command={category}, last success={last}, "
+                       f"{subprocess_fields(error)}.")
+                if category == "Compose application image build":
+                    report(f"Compose target evidence: {compose_build_details(getattr(error, 'output', None))}.")
+            except OSError:
+                # Preserve the failing subprocess even when evidence storage is unavailable.
+                pass
+            raise
+        report(f"{category} passed.")
+        if category == "Compose application image build":
+            report(f"Compose target evidence: {compose_build_details(output)}.")
+        last = category
+    report(f"Compose configuration and image rebuild passed ({platform}).")
 
 
 def report_monitoring_failure(stack, stage, error, report):
@@ -934,9 +960,7 @@ def main():
             if stack.monitor:
                 stack.monitor.report = report
             stage = "Compose config and image rebuild"
-            stack.call("config", "--quiet")
-            stack.call("build", "backend", "gateway", "backend-migrate", "gateway-migrate", timeout=1200)
-            report(f"Compose configuration and image rebuild passed ({args.platform}).")
+            prepare_application_images(stack, args.platform, report)
             stage = "Compose startup and deployed privileges"
             started = time.monotonic()
             stack.call("up", "-d", "--no-build", "--wait", "--wait-timeout", "180", "backend", timeout=210)
